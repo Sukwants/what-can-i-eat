@@ -321,9 +321,25 @@ export function expireStaleRooms(): void {
   const cutoff = new Date(now - ROOM_TTL_MS).toISOString();
   db.prepare(
     `UPDATE rooms
-     SET status = 'closed', updated_at = ?
+     SET status = 'closed', version = version + 1, updated_at = ?
      WHERE status != 'closed' AND updated_at <= ?`
   ).run(new Date(now).toISOString(), cutoff);
+}
+
+/**
+ * 当可选大区列表或顺序变化时，递增所有未关闭房间的版本号使旧快照失效。
+ * 返回受影响的房间码列表（供事务提交后广播）。
+ */
+export function bumpActiveRoomVersions(): string[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT code FROM rooms WHERE status != 'closed'")
+    .all() as Array<{ code: string }>;
+  if (rows.length === 0) return [];
+  db.prepare(
+    "UPDATE rooms SET version = version + 1 WHERE status != 'closed'"
+  ).run();
+  return rows.map((r) => r.code);
 }
 
 export function listActiveRooms(): RoomSummary[] {
@@ -398,7 +414,7 @@ export function getRoomDetail(code: string): RoomDetail | null {
   const normalizedCode = code.trim().toUpperCase();
   const room = db
     .prepare(
-      `SELECT rm.code, rm.host_user_id, u.username as host_username, rm.status,
+      `SELECT rm.code, rm.version, rm.host_user_id, u.username as host_username, rm.status,
               rm.result_restaurant_id, rm.result_reason, rm.draw_count,
               rm.group_ids, rm.draw_state,
               rm.created_at, rm.updated_at
@@ -409,6 +425,7 @@ export function getRoomDetail(code: string): RoomDetail | null {
     .get(normalizedCode) as
     | {
         code: string;
+        version: number;
         host_user_id: string;
         host_username: string;
         status: "open" | "drawn" | "closed";
@@ -514,6 +531,7 @@ export function getRoomDetail(code: string): RoomDetail | null {
 
   return {
     code: room.code,
+    version: Number(room.version),
     hostUserId: room.host_user_id,
     hostUsername: room.host_username,
     status: room.status,

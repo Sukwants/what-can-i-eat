@@ -55,9 +55,15 @@ export function DecisionTab({
 
   const [groupIds, setGroupIds] = useState<string[]>(defaultGroupIds);
   const [excludePersonalBlacklist, setExcludePersonalBlacklist] = useState(true);
-  const [likes, setLikes] = useState<string[]>([]);
-  const [dislikes, setDislikes] = useState<string[]>([]);
-  const [noExplore, setNoExplore] = useState(false);
+  const [likes, setLikes] = useState<string[]>(
+    () => user.defaultConditions?.likes ?? []
+  );
+  const [dislikes, setDislikes] = useState<string[]>(
+    () => user.defaultConditions?.dislikes ?? []
+  );
+  const [noExplore, setNoExplore] = useState<boolean>(
+    () => user.defaultConditions?.noExplore ?? false
+  );
 
   const [drawnIds, setDrawnIds] = useState<string[]>([]);
   const [lockedGroupId, setLockedGroupId] = useState<string | null>(null);
@@ -198,9 +204,9 @@ export function DecisionTab({
 
   function resetConditions() {
     setGroupIds(defaultGroupIds);
-    setLikes([]);
-    setDislikes([]);
-    setNoExplore(false);
+    setLikes(user.defaultConditions?.likes ?? []);
+    setDislikes(user.defaultConditions?.dislikes ?? []);
+    setNoExplore(user.defaultConditions?.noExplore ?? false);
     setDrawnIds([]);
     setLockedGroupId(null);
     setGroupStage(null);

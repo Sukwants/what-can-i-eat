@@ -1,4 +1,4 @@
-import { getDb } from "./db";
+import { getDb, withImmediateTransaction } from "./db";
 import { draw, drawGroup } from "./decision-engine/engine";
 import { KFC_UNIT_ID } from "./groups";
 import {
@@ -10,13 +10,21 @@ import {
 import { emitRoomUpdate } from "./room-events";
 import type { RoomDetail, RoomDrawState } from "./types";
 
+export class RoomVersionConflictError extends Error {
+  constructor() {
+    super("STALE_VERSION");
+  }
+}
+
 /**
- * 执行一次房间抽取（Stage 1 抽大区，或 Stage 2 抽具体饭店）并持久化 + 广播。
+ * 在已有事务内执行一次房间抽取（Stage 1 抽大区，或 Stage 2 抽具体饭店）并递增房间版本号。
+ * 调用方负责在事务提交后触发 emitRoomUpdate(room.code)。
  */
-export function executeRoomDraw(
+export function executeRoomDrawInTx(
   room: RoomDetail,
   stage: "group" | "place",
-  isRedraw = false
+  isRedraw = false,
+  expectedVersion?: number
 ): RoomDetail | null {
   const all = listRestaurants();
   const mealsMap = loadParticipantsMeals(room.members.map((m) => m.userId));
@@ -58,6 +66,7 @@ export function executeRoomDraw(
 
   const db = getDb();
   const now = new Date().toISOString();
+  const targetVersion = expectedVersion ?? room.version;
 
   if (stage === "group") {
     const gOut = drawGroup(engineInput);
@@ -71,22 +80,27 @@ export function executeRoomDraw(
         relaxNotes: [],
         likeCount: 0,
       };
-      db.prepare(
-        `UPDATE rooms
-         SET status = 'drawn',
-             result_restaurant_id = ?,
-             result_reason = ?,
-             draw_state = ?,
-             draw_count = draw_count + 1,
-             updated_at = ?
-         WHERE code = ?`
-      ).run(
-        gOut.egg.unitId,
-        gOut.egg.reason,
-        JSON.stringify(nextDrawState),
-        now,
-        room.code
-      );
+      const res = db
+        .prepare(
+          `UPDATE rooms
+           SET status = 'drawn',
+               result_restaurant_id = ?,
+               result_reason = ?,
+               draw_state = ?,
+               draw_count = draw_count + 1,
+               version = version + 1,
+               updated_at = ?
+           WHERE code = ? AND version = ?`
+        )
+        .run(
+          gOut.egg.unitId,
+          gOut.egg.reason,
+          JSON.stringify(nextDrawState),
+          now,
+          room.code,
+          targetVersion
+        );
+      if (res.changes !== 1) throw new RoomVersionConflictError();
     } else {
       const nextDrawState: RoomDrawState = {
         drawnIds: [],
@@ -98,17 +112,20 @@ export function executeRoomDraw(
         relaxNotes: gOut.relaxNotes,
         likeCount: 0,
       };
-      db.prepare(
-        `UPDATE rooms
-         SET status = 'open',
-             result_restaurant_id = NULL,
-             result_reason = NULL,
-             draw_state = ?,
-             updated_at = ?
-         WHERE code = ?`
-      ).run(JSON.stringify(nextDrawState), now, room.code);
+      const res = db
+        .prepare(
+          `UPDATE rooms
+           SET status = 'open',
+               result_restaurant_id = NULL,
+               result_reason = NULL,
+               draw_state = ?,
+               version = version + 1,
+               updated_at = ?
+           WHERE code = ? AND version = ?`
+        )
+        .run(JSON.stringify(nextDrawState), now, room.code, targetVersion);
+      if (res.changes !== 1) throw new RoomVersionConflictError();
     }
-    emitRoomUpdate(room.code);
     return getRoomDetail(room.code);
   }
 
@@ -125,23 +142,43 @@ export function executeRoomDraw(
     likeCount: out.likeCount,
   };
 
-  db.prepare(
-    `UPDATE rooms
-     SET status = 'drawn',
-         result_restaurant_id = ?,
-         result_reason = ?,
-         draw_state = ?,
-         draw_count = draw_count + 1,
-         updated_at = ?
-     WHERE code = ?`
-  ).run(
-    out.unitId,
-    out.reason,
-    JSON.stringify(nextDrawState),
-    now,
-    room.code
-  );
+  const res = db
+    .prepare(
+      `UPDATE rooms
+       SET status = 'drawn',
+           result_restaurant_id = ?,
+           result_reason = ?,
+           draw_state = ?,
+           draw_count = draw_count + 1,
+           version = version + 1,
+           updated_at = ?
+       WHERE code = ? AND version = ?`
+    )
+    .run(
+      out.unitId,
+      out.reason,
+      JSON.stringify(nextDrawState),
+      now,
+      room.code,
+      targetVersion
+    );
+  if (res.changes !== 1) throw new RoomVersionConflictError();
 
-  emitRoomUpdate(room.code);
   return getRoomDetail(room.code);
+}
+
+/**
+ * 执行一次房间抽取（Stage 1 抽大区，或 Stage 2 抽具体饭店）并持久化 + 广播。
+ */
+export function executeRoomDraw(
+  room: RoomDetail,
+  stage: "group" | "place",
+  isRedraw = false
+): RoomDetail | null {
+  const db = getDb();
+  const updated = withImmediateTransaction(db, () =>
+    executeRoomDrawInTx(room, stage, isRedraw, room.version)
+  );
+  emitRoomUpdate(room.code);
+  return updated;
 }

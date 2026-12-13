@@ -18,6 +18,9 @@
 | `EAT_ADMIN_TOKEN` | `admin-eat-2026` | 首次初始化空数据库时为 `admin` 账号设置的初始 Token（可在登录后于管理后台重置） |
 | `EAT_DB_PATH` | `./data/eat.db` | SQLite 数据库文件路径（开启 WAL 模式与外键约束） |
 | `PORT` | `3200` | Next.js 生产服务监听端口 |
+| `SITE_SHARED_SECRET` | （可选，启用 Bot API 必填） | QQ 机器人与网站共享的 32 字节密钥（64 位小写十六进制），用于校验 `X-Bot-Secret` 及签发回调签名 |
+| `BOT_CALLBACK_URL` | （可选，启用 Bot 授权必填） | 机器人侧固定回调地址（如 `https://bot.example.com/auth/callback`），用于交付授权令牌 |
+| `SITE_PUBLIC_ORIGIN` | （可选，默认按请求头推断） | 网站对外完整源站（如 `https://eat.jeefy.top`），用于生成 `/bot/authorize/{ticket}` 授权链接 |
 
 ## 3. 已完成的 Nginx 配置
 

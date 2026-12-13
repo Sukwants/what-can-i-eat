@@ -1,11 +1,21 @@
 export type UserRole = "admin" | "user";
 
+export interface RoundConditionDefaults {
+  likes: string[];
+  dislikes: string[];
+  noExplore: boolean;
+  excludedZoneIds: string[];
+  excludedRestaurantIds: string[];
+  excludedTags: string[];
+}
+
 export interface UserPublic {
   id: string;
   username: string;
   role: UserRole;
   region: string;
   createdAt: string;
+  defaultConditions?: RoundConditionDefaults;
 }
 
 export interface UserWithToken extends UserPublic {
@@ -119,6 +129,7 @@ export interface RoomDrawState {
 
 export interface RoomDetail {
   code: string;
+  version: number;
   hostUserId: string;
   hostUsername: string;
   status: "open" | "drawn" | "closed";
@@ -144,6 +155,67 @@ export interface RoomSummary {
   memberCount: number;
   resultRestaurantName: string | null;
   updatedAt: string;
+}
+
+export interface BotRoomGroup {
+  id: string;
+  name: string;
+}
+
+export interface BotRoomViewer {
+  canManage: boolean;
+  joined: boolean;
+  ready: boolean;
+}
+
+export interface BotRoomMemberSummary {
+  username: string;
+  region: string;
+  isHost: boolean;
+  ready: boolean;
+  likes: string[];
+  dislikes: string[];
+  blacklistCount: number;
+  noExplore: boolean;
+}
+
+export interface BotRoomDrawState {
+  lockedGroupId: string | null;
+  groupCandidateCount?: number;
+  exhausted: boolean;
+  egg: "kfc" | null;
+  relaxNotes: string[];
+}
+
+export interface BotRoomResultRestaurant {
+  name: string;
+  zoneName: string;
+  note: string | null;
+}
+
+export interface BotRoomSnapshot {
+  code: string;
+  version: number;
+  hostUsername: string;
+  status: "open" | "drawn" | "closed";
+  drawCount: number;
+  remainingCount: number;
+  totalCount: number;
+  groups: BotRoomGroup[];
+  groupIds: string[];
+  viewer: BotRoomViewer;
+  members: BotRoomMemberSummary[];
+  drawState: BotRoomDrawState;
+  resultRestaurant: BotRoomResultRestaurant | null;
+  resultReason: string | null;
+}
+
+export interface BotTokenSummary {
+  id: string;
+  label: string;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface MealBroadcast {
