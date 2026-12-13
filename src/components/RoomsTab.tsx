@@ -66,9 +66,21 @@ export function RoomsTab({
     count: 0,
     ts: 0,
   });
-  const [draftLikes, setDraftLikes] = useState<string[]>([]);
-  const [draftDislikes, setDraftDislikes] = useState<string[]>([]);
-  const [draftNoExplore, setDraftNoExplore] = useState(false);
+  const [draftLikes, setDraftLikes] = useState<string[]>(
+    () => user.defaultConditions?.likes ?? []
+  );
+  const [draftDislikes, setDraftDislikes] = useState<string[]>(
+    () => user.defaultConditions?.dislikes ?? []
+  );
+  const [draftNoExplore, setDraftNoExplore] = useState<boolean>(
+    () => user.defaultConditions?.noExplore ?? false
+  );
+
+  useEffect(() => {
+    setDraftLikes(user.defaultConditions?.likes ?? []);
+    setDraftDislikes(user.defaultConditions?.dislikes ?? []);
+    setDraftNoExplore(user.defaultConditions?.noExplore ?? false);
+  }, [activeCode, user.defaultConditions]);
 
   const loadLobby = useCallback(async () => {
     try {

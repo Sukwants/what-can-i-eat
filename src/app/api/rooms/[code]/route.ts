@@ -5,6 +5,7 @@ import { NoCandidatesError } from "@/lib/decision-engine/engine";
 import { getRoomDetail } from "@/lib/queries";
 import { executeRoomDraw } from "@/lib/room-draw";
 import { emitRoomUpdate } from "@/lib/room-events";
+import { insertRoomMemberWithDefaults } from "@/lib/user-defaults";
 
 export async function GET(
   _req: NextRequest,
@@ -46,11 +47,7 @@ export async function POST(
   }
 
   const now = new Date().toISOString();
-  db.prepare(
-    `INSERT OR IGNORE INTO room_members
-      (room_code, user_id, excluded_zone_ids, excluded_restaurant_ids, excluded_tags, ready, joined_at)
-     VALUES (?, ?, '[]', '[]', '[]', 0, ?)`
-  ).run(normalized, user.id, now);
+  insertRoomMemberWithDefaults(db, normalized, user.id, now, false);
   db.prepare("UPDATE rooms SET updated_at = ? WHERE code = ?").run(
     now,
     normalized
@@ -134,23 +131,8 @@ export async function PATCH(
   }
 
   // Ensure user is a member when joining/readying or host updating
-  if (!member) {
-    db.prepare(
-      `INSERT OR IGNORE INTO room_members
-        (room_code, user_id, excluded_zone_ids, excluded_restaurant_ids, excluded_tags, ready, joined_at)
-       VALUES (?, ?, '[]', '[]', '[]', 0, ?)`
-    ).run(normalized, user.id, now);
-  }
-
-  const base = member ?? {
-    excluded_zone_ids: "[]",
-    excluded_restaurant_ids: "[]",
-    excluded_tags: "[]",
-    likes: "[]",
-    dislikes: "[]",
-    no_explore: 0,
-    ready: 0,
-  };
+  const base =
+    member ?? insertRoomMemberWithDefaults(db, normalized, user.id, now, false);
 
   const nextZones = Array.isArray(body.excludedZoneIds)
     ? JSON.stringify(body.excludedZoneIds)

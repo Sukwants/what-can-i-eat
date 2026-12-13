@@ -1,4 +1,4 @@
-﻿import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -132,6 +132,17 @@ function initSchema(db: DatabaseSync) {
       tags TEXT NOT NULL DEFAULT '[]',
       note TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS user_round_defaults (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      likes TEXT NOT NULL DEFAULT '[]',
+      dislikes TEXT NOT NULL DEFAULT '[]',
+      no_explore INTEGER NOT NULL DEFAULT 0,
+      excluded_zone_ids TEXT NOT NULL DEFAULT '[]',
+      excluded_restaurant_ids TEXT NOT NULL DEFAULT '[]',
+      excluded_tags TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_windows_restaurant ON windows(restaurant_id);

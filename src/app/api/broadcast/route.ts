@@ -10,6 +10,7 @@ import {
 } from "@/lib/queries";
 import { emitBroadcast } from "@/lib/room-events";
 import type { MealBroadcast } from "@/lib/types";
+import { insertRoomMemberWithDefaults } from "@/lib/user-defaults";
 
 export async function GET() {
   const { error } = await requireUser();
@@ -118,11 +119,7 @@ export async function POST(req: NextRequest) {
          VALUES (?, ?, 'open', 0, ?, '{}', ?, ?)`
       ).run(code, user.id, groupIdsJson, now, now);
 
-      db.prepare(
-        `INSERT INTO room_members
-          (room_code, user_id, excluded_zone_ids, excluded_restaurant_ids, excluded_tags, ready, joined_at)
-         VALUES (?, ?, '[]', '[]', '[]', 0, ?)`
-      ).run(code, user.id, now);
+      insertRoomMemberWithDefaults(db, code, user.id, now, false);
     }
 
     db.prepare(

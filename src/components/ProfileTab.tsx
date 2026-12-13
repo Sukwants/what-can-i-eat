@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban,
   Check,
@@ -9,11 +9,20 @@ import {
   LogOut,
   MapPin,
   Pencil,
+  RotateCcw,
+  SlidersHorizontal,
   Star,
   Trash2,
 } from "lucide-react";
 import { AdminPanel } from "./AdminPanel";
-import type { Restaurant, UserCheckin, UserPublic, Zone } from "@/lib/types";
+import { ConditionPicker } from "./ConditionPicker";
+import type {
+  Restaurant,
+  RoundConditionDefaults,
+  UserCheckin,
+  UserPublic,
+  Zone,
+} from "@/lib/types";
 
 interface ProfileTabProps {
   user: UserPublic;
@@ -40,6 +49,15 @@ const PRESET_REGIONS = [
   "重辣星人",
 ];
 
+const EMPTY_DEFAULTS: RoundConditionDefaults = {
+  likes: [],
+  dislikes: [],
+  noExplore: false,
+  excludedZoneIds: [],
+  excludedRestaurantIds: [],
+  excludedTags: [],
+};
+
 export function ProfileTab({
   user,
   zones,
@@ -51,6 +69,12 @@ export function ProfileTab({
   const [regionInput, setRegionInput] = useState(user.region);
   const [savingRegion, setSavingRegion] = useState(false);
   const [savedRegionToast, setSavedRegionToast] = useState(false);
+  const [defaultConditions, setDefaultConditions] =
+    useState<RoundConditionDefaults>(user.defaultConditions ?? EMPTY_DEFAULTS);
+  const [savingDefaults, setSavingDefaults] = useState(false);
+  const [savedDefaultsToast, setSavedDefaultsToast] = useState(false);
+  const [defaultsError, setDefaultsError] = useState<string | null>(null);
+  const saveSeqRef = useRef(0);
   const [checkins, setCheckins] = useState<UserCheckin[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editRestId, setEditRestId] = useState("");
@@ -60,6 +84,12 @@ export function ProfileTab({
   useEffect(() => {
     setRegionInput(user.region);
   }, [user.region]);
+
+  useEffect(() => {
+    if (user.defaultConditions) {
+      setDefaultConditions(user.defaultConditions);
+    }
+  }, [user.defaultConditions]);
 
   useEffect(() => {
     fetch("/api/checkins")
@@ -147,10 +177,57 @@ export function ProfileTab({
     }
   }
 
+  async function saveDefaultConditions(next: Partial<RoundConditionDefaults>) {
+    const merged: RoundConditionDefaults = {
+      ...defaultConditions,
+      ...next,
+    };
+    setDefaultConditions(merged);
+    setSavingDefaults(true);
+    setSavedDefaultsToast(false);
+    setDefaultsError(null);
+    const seq = ++saveSeqRef.current;
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultConditions: merged }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (seq !== saveSeqRef.current) return;
+      if (res.ok && data.user) {
+        onUserUpdated(data.user);
+        setDefaultConditions(data.defaultConditions ?? merged);
+        setSavedDefaultsToast(true);
+        setTimeout(() => {
+          if (seq === saveSeqRef.current) setSavedDefaultsToast(false);
+        }, 1800);
+      } else {
+        setDefaultsError(data.error || "保存失败");
+      }
+    } catch {
+      if (seq === saveSeqRef.current) {
+        setDefaultsError("网络错误，保存失败");
+      }
+    } finally {
+      if (seq === saveSeqRef.current) {
+        setSavingDefaults(false);
+      }
+    }
+  }
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/";
   }
+
+  const hasAnyDefaults =
+    defaultConditions.likes.length > 0 ||
+    defaultConditions.dislikes.length > 0 ||
+    defaultConditions.noExplore ||
+    defaultConditions.excludedZoneIds.length > 0 ||
+    defaultConditions.excludedRestaurantIds.length > 0 ||
+    defaultConditions.excludedTags.length > 0;
 
   return (
     <div className="space-y-4">
@@ -262,6 +339,76 @@ export function ProfileTab({
             </button>
           </form>
         </div>
+      </section>
+
+      {/* Personal Default Round Conditions */}
+      <section className="m3-card p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-bold flex items-center gap-1.5">
+              <SlidersHorizontal
+                className="w-4 h-4"
+                style={{ color: "var(--md-primary)" }}
+              />
+              本轮条件个人缺省值
+            </h3>
+            <p
+              className="text-[11px]"
+              style={{ color: "var(--md-on-surface-variant)" }}
+            >
+              建房或新加入房间时自动带入，不覆盖已进行的房间；个人拉黑继续自动生效。
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {savingDefaults ? (
+              <span
+                className="text-[11px] font-medium"
+                style={{ color: "var(--md-outline)" }}
+              >
+                保存中...
+              </span>
+            ) : savedDefaultsToast ? (
+              <span
+                className="text-[11px] font-semibold inline-flex items-center gap-1"
+                style={{ color: "var(--md-primary)" }}
+              >
+                <Check className="w-3.5 h-3.5" />
+                已保存
+              </span>
+            ) : null}
+            {hasAnyDefaults && (
+              <button
+                type="button"
+                onClick={() => saveDefaultConditions(EMPTY_DEFAULTS)}
+                className="text-xs font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-full m3-btn-outlined cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                清空
+              </button>
+            )}
+          </div>
+        </div>
+
+        {defaultsError && (
+          <div
+            className="rounded-2xl px-3.5 py-2 text-xs font-medium"
+            style={{
+              backgroundColor: "var(--md-error-container)",
+              color: "var(--md-on-error-container)",
+            }}
+          >
+            {defaultsError}
+          </div>
+        )}
+
+        <ConditionPicker
+          userId={user.id}
+          restaurants={restaurants}
+          likes={defaultConditions.likes}
+          dislikes={defaultConditions.dislikes}
+          noExplore={defaultConditions.noExplore}
+          onChange={(next) => saveDefaultConditions(next)}
+        />
       </section>
 
       {/* Favorites & Blacklists */}

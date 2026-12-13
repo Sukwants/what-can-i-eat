@@ -1,11 +1,21 @@
 export type UserRole = "admin" | "user";
 
+export interface RoundConditionDefaults {
+  likes: string[];
+  dislikes: string[];
+  noExplore: boolean;
+  excludedZoneIds: string[];
+  excludedRestaurantIds: string[];
+  excludedTags: string[];
+}
+
 export interface UserPublic {
   id: string;
   username: string;
   role: UserRole;
   region: string;
   createdAt: string;
+  defaultConditions?: RoundConditionDefaults;
 }
 
 export interface UserWithToken extends UserPublic {

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb } from "./db";
 import type { UserPublic, UserRole } from "./types";
+import { getUserRoundDefaults } from "./user-defaults";
 
 export const SESSION_COOKIE_NAME = "eat_session";
 const TEN_YEARS_SECONDS = 60 * 60 * 24 * 365 * 10;
@@ -61,6 +62,7 @@ export function verifyCredentials(
     role: row.role,
     region: row.region,
     createdAt: row.created_at,
+    defaultConditions: getUserRoundDefaults(row.id, db),
   };
 }
 
