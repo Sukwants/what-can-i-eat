@@ -19,9 +19,11 @@ import {
   Users,
   Wifi,
 } from "lucide-react";
+import { BlackScoldModal } from "./BlackScoldModal";
 import { BloodRedModal } from "./BloodRedModal";
 import { CheckinModal } from "./CheckinModal";
 import { ConditionPicker } from "./ConditionPicker";
+import { createRapidClickState, recordRapidClick } from "@/lib/rapid-click";
 import type {
   Restaurant,
   RoomDetail,
@@ -62,10 +64,22 @@ export function RoomsTab({
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [roomCombo, setRoomCombo] = useState(0);
-  const roomComboRef = useRef<{ count: number; ts: number }>({
-    count: 0,
-    ts: 0,
-  });
+  const [scoldOpen, setScoldOpen] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const rapidRef = useRef(createRapidClickState());
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const t = setInterval(() => {
+      const rem = Math.max(
+        0,
+        Math.ceil((rapidRef.current.cooldownUntil - Date.now()) / 1000)
+      );
+      setCooldownSec(rem);
+    }, 250);
+    return () => clearInterval(t);
+  }, [cooldownSec]);
+
   const [draftLikes, setDraftLikes] = useState<string[]>(
     () => user.defaultConditions?.likes ?? []
   );
@@ -81,6 +95,50 @@ export function RoomsTab({
     setDraftDislikes(user.defaultConditions?.dislikes ?? []);
     setDraftNoExplore(user.defaultConditions?.noExplore ?? false);
   }, [activeCode, user.defaultConditions]);
+
+  type MemberPatch = {
+    excludedZoneIds?: string[];
+    excludedRestaurantIds?: string[];
+    excludedTags?: string[];
+    likes?: string[];
+    dislikes?: string[];
+    noExplore?: boolean;
+    groupIds?: string[];
+    ready?: boolean;
+  };
+  const patchingRef = useRef(false);
+  const queuedPatchRef = useRef<MemberPatch | null>(null);
+  const optimisticPatchRef = useRef<MemberPatch>({});
+
+  const applyServerRoom = useCallback(
+    (serverRoom: RoomDetail) => {
+      const pending = optimisticPatchRef.current;
+      const hasPending =
+        patchingRef.current ||
+        queuedPatchRef.current !== null ||
+        Object.keys(pending).length > 0;
+      if (!hasPending) {
+        setRoom(serverRoom);
+        return;
+      }
+      setRoom({
+        ...serverRoom,
+        groupIds: pending.groupIds ?? serverRoom.groupIds,
+        members: serverRoom.members.map((m) =>
+          m.userId === user.id
+            ? {
+                ...m,
+                likes: pending.likes ?? m.likes,
+                dislikes: pending.dislikes ?? m.dislikes,
+                noExplore: pending.noExplore ?? m.noExplore,
+                ready: pending.ready ?? m.ready,
+              }
+            : m
+        ),
+      });
+    },
+    [user.id]
+  );
 
   const loadLobby = useCallback(async () => {
     try {
@@ -101,6 +159,9 @@ export function RoomsTab({
   }, [activeCode, loadLobby]);
 
   useEffect(() => {
+    patchingRef.current = false;
+    queuedPatchRef.current = null;
+    optimisticPatchRef.current = {};
     if (!activeCode) {
       setRoom(null);
       setConnected(false);
@@ -132,7 +193,7 @@ export function RoomsTab({
           try {
             const payload = JSON.parse(evt.data);
             if (payload.type === "room" && payload.room) {
-              setRoom(payload.room);
+              applyServerRoom(payload.room);
             }
           } catch {
             // ignore
@@ -151,7 +212,7 @@ export function RoomsTab({
       cancelled = true;
       if (es) es.close();
     };
-  }, [activeCode, onActiveCodeChange]);
+  }, [activeCode, onActiveCodeChange, applyServerRoom]);
 
   const myMember = useMemo(
     () => room?.members.find((m) => m.userId === user.id) ?? null,
@@ -205,33 +266,77 @@ export function RoomsTab({
     onActiveCodeChange(code);
   }
 
-  async function patchMyMember(patch: {
-    excludedZoneIds?: string[];
-    excludedRestaurantIds?: string[];
-    excludedTags?: string[];
-    likes?: string[];
-    dislikes?: string[];
-    noExplore?: boolean;
-    groupIds?: string[];
-    ready?: boolean;
-  }) {
-    if (!room) return;
-    setError(null);
+  async function flushMemberPatches(code: string) {
+    if (patchingRef.current) return;
+    patchingRef.current = true;
     try {
-      const res = await fetch(`/api/rooms/${room.code}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      const data = await res.json();
-      if (res.ok && data.room) {
-        setRoom(data.room);
-      } else {
-        setError(data.error || "更新失败");
+      while (queuedPatchRef.current) {
+        const batch = queuedPatchRef.current;
+        queuedPatchRef.current = null;
+        const res = await fetch(`/api/rooms/${code}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(batch),
+        });
+        const data = await res.json();
+        if (res.ok && data.room) {
+          if (!queuedPatchRef.current) {
+            optimisticPatchRef.current = {};
+            setRoom(data.room);
+          } else {
+            applyServerRoom(data.room);
+          }
+        } else {
+          optimisticPatchRef.current = {};
+          setError(data.error || "更新失败");
+          // 重新拉取房间状态以回滚失败的乐观更新
+          const fresh = await fetch(`/api/rooms/${code}`).catch(() => null);
+          if (fresh?.ok) {
+            const fd = await fresh.json().catch(() => null);
+            if (fd?.room) setRoom(fd.room);
+          }
+          break;
+        }
       }
     } catch {
+      optimisticPatchRef.current = {};
       setError("同步失败");
+    } finally {
+      patchingRef.current = false;
+      if (queuedPatchRef.current) {
+        void flushMemberPatches(code);
+      }
     }
+  }
+
+  function patchMyMember(patch: MemberPatch) {
+    if (!room) return;
+    setError(null);
+
+    // 立即乐观更新本地 UI，保证连续点选/取消丝滑无覆盖
+    optimisticPatchRef.current = { ...optimisticPatchRef.current, ...patch };
+    queuedPatchRef.current = { ...(queuedPatchRef.current ?? {}), ...patch };
+
+    setRoom((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        groupIds: patch.groupIds ?? prev.groupIds,
+        members: prev.members.map((m) =>
+          m.userId === user.id
+            ? {
+                ...m,
+                likes: patch.likes ?? m.likes,
+                dislikes: patch.dislikes ?? m.dislikes,
+                noExplore: patch.noExplore ?? m.noExplore,
+                ready: patch.ready ?? m.ready,
+              }
+            : m
+        ),
+      };
+    });
+
+    void flushMemberPatches(room.code);
   }
 
   function toggleGroup(groupId: string) {
@@ -275,13 +380,32 @@ export function RoomsTab({
 
   function handleBroadcastCurrentRoom() {
     if (!room) return;
-    const now = Date.now();
-    const nextCombo =
-      now - roomComboRef.current.ts <= 500
-        ? roomComboRef.current.count + 1
-        : 1;
-    roomComboRef.current = { count: nextCombo, ts: now };
-    setRoomCombo(nextCombo);
+    const res = recordRapidClick(rapidRef.current);
+    if (res.rateLimited) {
+      setRoomCombo(0);
+      setScoldOpen(true);
+      return;
+    }
+    if (res.cooledDown) {
+      setRoomCombo(0);
+      setCooldownSec(
+        Math.max(1, Math.ceil((res.cooldownUntil - Date.now()) / 1000))
+      );
+      setError("连点达到 500 次，已关闭连点并拒绝服务 10s");
+      if (res.combo >= 500) {
+        fetch("/api/broadcast", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            roomCode: room.code,
+            message: "吃什么？",
+            combo: res.combo,
+          }),
+        }).catch(() => {});
+      }
+      return;
+    }
+    setRoomCombo(res.combo);
     setError(null);
 
     fetch("/api/broadcast", {
@@ -290,12 +414,21 @@ export function RoomsTab({
       body: JSON.stringify({
         roomCode: room.code,
         message: "吃什么？",
-        combo: nextCombo,
+        combo: res.combo,
       }),
     })
-      .then(async (res) => {
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
+      .then(async (resp) => {
+        if (resp.status === 429) {
+          const data = await resp.json().catch(() => ({}));
+          const sec = data.retryAfterSec ?? 10;
+          rapidRef.current.cooldownUntil = Date.now() + sec * 1000;
+          setCooldownSec(sec);
+          setRoomCombo(0);
+          setError(data.error || "请求过于频繁，请稍后再试");
+          return;
+        }
+        if (!resp.ok) {
+          const data = await resp.json().catch(() => ({}));
           setError(data.error || "广播失败");
         }
       })
@@ -456,6 +589,8 @@ export function RoomsTab({
 
   return (
     <div className="space-y-4">
+      <BlackScoldModal open={scoldOpen} onClose={() => setScoldOpen(false)} />
+
       <BloodRedModal
         open={bloodRedOpen}
         onClose={() => setBloodRedOpen(false)}
@@ -701,13 +836,16 @@ export function RoomsTab({
             <div className="flex flex-col items-center py-1">
               <button
                 type="button"
+                disabled={cooldownSec > 0}
                 onClick={handleBroadcastCurrentRoom}
                 className="m3-btn-filled w-40 h-40 sm:w-44 sm:h-44 rounded-full flex flex-col items-center justify-center gap-1.5 shadow-lg cursor-pointer"
                 title="向全网在线同学广播当前房间"
               >
                 <Megaphone className="w-8 h-8" />
                 <span className="text-xl font-black tracking-wide">
-                  吃什么{roomCombo > 1 ? ` ×${roomCombo}` : ""}
+                  {cooldownSec > 0
+                    ? `冷却 ${cooldownSec}s`
+                    : `吃什么${roomCombo > 1 ? ` ×${roomCombo}` : ""}`}
                 </span>
               </button>
             </div>

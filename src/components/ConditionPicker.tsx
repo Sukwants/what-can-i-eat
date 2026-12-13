@@ -1,8 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Ban, Compass, Heart, Search, X } from "lucide-react";
+import { Ban, Compass, Flame, Heart, Search, X } from "lucide-react";
 import type { Restaurant } from "@/lib/types";
+
+/** 辣度三态标签不进入普通 ban 位（不吃辣由独立开关控制，避免误 ban「不辣」） */
+const SPICY_TAGS = new Set(["辣", "不辣"]);
 
 interface SelectableTarget {
   token: string;
@@ -106,12 +109,26 @@ export function ConditionPicker({
       const nextDislikes = dislikes.filter((x) => x !== token);
       onChange({ likes: nextLikes, dislikes: nextDislikes, noExplore });
     } else {
-      const nextDislikes = dislikes.includes(token)
+      const alreadyDisliked = dislikes.includes(token);
+      if (!alreadyDisliked && token === "不辣") {
+        // 「不辣」不允许加入 ban 位，避免误杀全库
+        return;
+      }
+      const nextDislikes = alreadyDisliked
         ? dislikes.filter((x) => x !== token)
         : [...dislikes, token];
       const nextLikes = likes.filter((x) => x !== token);
       onChange({ likes: nextLikes, dislikes: nextDislikes, noExplore });
     }
+  }
+
+  const noSpicy = dislikes.includes("辣");
+  function toggleNoSpicy(checked: boolean) {
+    const nextDislikes = checked
+      ? Array.from(new Set([...dislikes, "辣"]))
+      : dislikes.filter((x) => x !== "辣");
+    const nextLikes = checked ? likes.filter((x) => x !== "辣") : likes;
+    onChange({ likes: nextLikes, dislikes: nextDislikes, noExplore });
   }
 
   const { myFavorites, myBlacklists } = useMemo(
@@ -139,7 +156,14 @@ export function ConditionPicker({
     }
   }
 
-  const visibleTags = showAllTags ? allTags : allTags.slice(0, 18);
+  const selectableTags = useMemo(
+    () =>
+      mode === "dislike"
+        ? allTags.filter((t) => !SPICY_TAGS.has(t))
+        : allTags,
+    [allTags, mode]
+  );
+  const visibleTags = showAllTags ? selectableTags : selectableTags.slice(0, 18);
 
   return (
     <div className="space-y-3.5">
@@ -184,19 +208,32 @@ export function ConditionPicker({
           </button>
         </div>
 
-        <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
-          <input
-            type="checkbox"
-            checked={noExplore}
-            onChange={(e) =>
-              onChange({ likes, dislikes, noExplore: e.target.checked })
-            }
-            className="w-4 h-4 cursor-pointer"
-            style={{ accentColor: "var(--md-primary)" }}
-          />
-          <Compass className="w-3.5 h-3.5" style={{ color: "var(--md-primary)" }} />
-          <span className="font-medium">只去吃过的店</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={noSpicy}
+              onChange={(e) => toggleNoSpicy(e.target.checked)}
+              className="w-4 h-4 cursor-pointer"
+              style={{ accentColor: "var(--md-error)" }}
+            />
+            <Flame className="w-3.5 h-3.5" style={{ color: "var(--md-error)" }} />
+            <span className="font-medium">不吃辣</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={noExplore}
+              onChange={(e) =>
+                onChange({ likes, dislikes, noExplore: e.target.checked })
+              }
+              className="w-4 h-4 cursor-pointer"
+              style={{ accentColor: "var(--md-primary)" }}
+            />
+            <Compass className="w-3.5 h-3.5" style={{ color: "var(--md-primary)" }} />
+            <span className="font-medium">只去吃过的店</span>
+          </label>
+        </div>
       </div>
 
       {/* Selected likes & dislikes */}
@@ -221,8 +258,12 @@ export function ConditionPicker({
               onClick={() => toggleToken("dislike", t)}
               className="m3-chip-excluded px-2.5 py-1 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
             >
-              <Ban className="w-3 h-3" />
-              {tokenLabel(t)}
+              {t === "辣" ? (
+                <Flame className="w-3 h-3" />
+              ) : (
+                <Ban className="w-3 h-3" />
+              )}
+              {t === "辣" ? "不吃辣" : tokenLabel(t)}
               <X className="w-3 h-3 opacity-70" />
             </button>
           ))}
@@ -279,15 +320,17 @@ export function ConditionPicker({
                     >
                       {isLiked ? "已想吃" : "+想吃"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleToken("dislike", item.token)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
-                        isDisliked ? "m3-chip-excluded" : "m3-chip"
-                      }`}
-                    >
-                      {isDisliked ? "已不吃" : "+不吃"}
-                    </button>
+                    {!SPICY_TAGS.has(item.token) && (
+                      <button
+                        type="button"
+                        onClick={() => toggleToken("dislike", item.token)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          isDisliked ? "m3-chip-excluded" : "m3-chip"
+                        }`}
+                      >
+                        {isDisliked ? "已不吃" : "+不吃"}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -408,14 +451,14 @@ export function ConditionPicker({
           >
             点击下方标签加入「{mode === "like" ? "我想吃" : "我不吃"}」
           </span>
-          {allTags.length > 18 && (
+          {selectableTags.length > 18 && (
             <button
               type="button"
               onClick={() => setShowAllTags((v) => !v)}
               className="text-[11px] font-semibold cursor-pointer"
               style={{ color: "var(--md-primary)" }}
             >
-              {showAllTags ? "收起" : `展开全部(${allTags.length})`}
+              {showAllTags ? "收起" : `展开全部(${selectableTags.length})`}
             </button>
           )}
         </div>

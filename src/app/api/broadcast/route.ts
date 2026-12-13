@@ -12,6 +12,17 @@ import { emitBroadcast } from "@/lib/room-events";
 import type { MealBroadcast } from "@/lib/types";
 import { insertRoomMemberWithDefaults } from "@/lib/user-defaults";
 
+const globalForRate = globalThis as unknown as {
+  __broadcastBan?: Map<string, number>;
+};
+
+function getBanMap(): Map<string, number> {
+  if (!globalForRate.__broadcastBan) {
+    globalForRate.__broadcastBan = new Map();
+  }
+  return globalForRate.__broadcastBan;
+}
+
 export async function GET() {
   const { error } = await requireUser();
   if (error) return error;
@@ -22,6 +33,20 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const { user, error } = await requireUser();
   if (error) return error;
+
+  const banMap = getBanMap();
+  const nowMs = Date.now();
+  const banUntil = banMap.get(user.id) ?? 0;
+  if (nowMs < banUntil) {
+    const retryAfterSec = Math.max(1, Math.ceil((banUntil - nowMs) / 1000));
+    return NextResponse.json(
+      {
+        error: `连点已达上限，服务拒绝中（${retryAfterSec}s 后恢复）`,
+        retryAfterSec,
+      },
+      { status: 429 }
+    );
+  }
 
   let body: {
     message?: string;
@@ -39,6 +64,16 @@ export async function POST(req: NextRequest) {
     typeof body.combo === "number" && Number.isFinite(body.combo)
       ? Math.max(1, Math.min(9999, Math.round(body.combo)))
       : 1;
+  if (combo >= 500) {
+    banMap.set(user.id, nowMs + 10_000);
+    return NextResponse.json(
+      {
+        error: "连点达到 500 次，已关闭连点并拒绝服务 10s",
+        retryAfterSec: 10,
+      },
+      { status: 429 }
+    );
+  }
   const rawMessage = (body.message ?? "").trim().slice(0, 40) || "吃什么？";
   const message =
     combo > 100 ? "正在疯狂连点试图 DoS 攻击，你们到底吃不吃？" : rawMessage;

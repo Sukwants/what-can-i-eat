@@ -12,9 +12,11 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import { BlackScoldModal } from "./BlackScoldModal";
 import { BloodRedModal } from "./BloodRedModal";
 import { CheckinModal } from "./CheckinModal";
 import { ConditionPicker } from "./ConditionPicker";
+import { createRapidClickState, recordRapidClick } from "@/lib/rapid-click";
 import type { Restaurant, UserPublic, Zone } from "@/lib/types";
 
 interface DecisionTabProps {
@@ -74,10 +76,21 @@ export function DecisionTab({
 
   const [drawing, setDrawing] = useState(false);
   const [combo, setCombo] = useState(0);
-  const comboTimerRef = useRef<{ count: number; ts: number }>({
-    count: 0,
-    ts: 0,
-  });
+  const [scoldOpen, setScoldOpen] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const rapidRef = useRef(createRapidClickState());
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const t = setInterval(() => {
+      const rem = Math.max(
+        0,
+        Math.ceil((rapidRef.current.cooldownUntil - Date.now()) / 1000)
+      );
+      setCooldownSec(rem);
+    }, 250);
+    return () => clearInterval(t);
+  }, [cooldownSec]);
   const [lastBroadcastCode, setLastBroadcastCode] = useState<string | null>(
     null
   );
@@ -176,24 +189,47 @@ export function DecisionTab({
   }
 
   function handleBroadcast() {
-    const now = Date.now();
-    const nextCombo =
-      now - comboTimerRef.current.ts <= 500
-        ? comboTimerRef.current.count + 1
-        : 1;
-    comboTimerRef.current = { count: nextCombo, ts: now };
-    setCombo(nextCombo);
+    const res = recordRapidClick(rapidRef.current);
+    if (res.rateLimited) {
+      setCombo(0);
+      setScoldOpen(true);
+      return;
+    }
+    if (res.cooledDown) {
+      setCombo(0);
+      setCooldownSec(
+        Math.max(1, Math.ceil((res.cooldownUntil - Date.now()) / 1000))
+      );
+      setError("连点达到 500 次，已关闭连点并拒绝服务 10s");
+      if (res.combo >= 500) {
+        fetch("/api/broadcast", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "吃什么？", combo: res.combo }),
+        }).catch(() => {});
+      }
+      return;
+    }
+    setCombo(res.combo);
     setError(null);
 
     // 非阻塞：立即允许下一次连点
     fetch("/api/broadcast", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: "吃什么？", combo: nextCombo }),
+      body: JSON.stringify({ message: "吃什么？", combo: res.combo }),
     })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
+      .then(async (resp) => {
+        const data = await resp.json().catch(() => ({}));
+        if (resp.status === 429) {
+          const sec = data.retryAfterSec ?? 10;
+          rapidRef.current.cooldownUntil = Date.now() + sec * 1000;
+          setCooldownSec(sec);
+          setCombo(0);
+          setError(data.error || "请求过于频繁，请稍后再试");
+          return;
+        }
+        if (!resp.ok) {
           setError(data.error || "广播失败");
           return;
         }
@@ -221,6 +257,8 @@ export function DecisionTab({
 
   return (
     <div className="space-y-4">
+      <BlackScoldModal open={scoldOpen} onClose={() => setScoldOpen(false)} />
+
       <BloodRedModal
         open={bloodRedOpen}
         onClose={() => setBloodRedOpen(false)}
@@ -264,15 +302,18 @@ export function DecisionTab({
         <div className="flex flex-col items-center py-2">
           <button
             type="button"
+            disabled={cooldownSec > 0}
             onClick={handleBroadcast}
             className="m3-btn-filled w-40 h-40 sm:w-44 sm:h-44 rounded-full flex flex-col items-center justify-center gap-1.5 shadow-lg cursor-pointer"
           >
             <Megaphone className="w-8 h-8" />
             <span className="text-xl font-black tracking-wide">
-              吃什么{combo > 1 ? ` ×${combo}` : ""}
+              {cooldownSec > 0
+                ? `冷却 ${cooldownSec}s`
+                : `吃什么${combo > 1 ? ` ×${combo}` : ""}`}
             </span>
             <span className="text-[11px] font-medium opacity-85">
-              全网通知摇人
+              {cooldownSec > 0 ? "连点过多暂拒服务" : "全网通知摇人"}
             </span>
           </button>
         </div>

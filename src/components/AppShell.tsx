@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bell,
+  BellOff,
   Dices,
   Megaphone,
   Store,
@@ -60,11 +62,35 @@ export function AppShell({
     string | null
   >(null);
 
-  // Global real-time "吃什么？" broadcast toast queue (max 4 = 3.5 visible slots, 5s TTL)
+  // Global real-time "吃什么？" broadcast toast queue (deduped by room+user, 5s TTL)
   const [toasts, setToasts] = useState<
     Array<MealBroadcast & { receivedAt: number }>
   >([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [muteBroadcasts, setMuteBroadcasts] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("eat_mute_broadcasts") === "1") {
+        setMuteBroadcasts(true);
+      }
+    } catch {
+      // ignore storage error
+    }
+  }, []);
+
+  function toggleMuteBroadcasts() {
+    setMuteBroadcasts((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("eat_mute_broadcasts", next ? "1" : "0");
+      } catch {
+        // ignore storage error
+      }
+      if (next) setToasts([]);
+      return next;
+    });
+  }
 
   useEffect(() => {
     const es = new EventSource("/api/broadcast/stream");
@@ -76,7 +102,18 @@ export function AppShell({
             ...(data.broadcast as MealBroadcast),
             receivedAt: Date.now(),
           };
-          setToasts((prev) => [item, ...prev].slice(0, 4));
+          setToasts((prev) => {
+            const idx = prev.findIndex(
+              (x) =>
+                x.roomCode === item.roomCode && x.username === item.username
+            );
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = item;
+              return next;
+            }
+            return [item, ...prev].slice(0, 4);
+          });
         }
       } catch {
         // ignore ping/parse error
@@ -120,12 +157,63 @@ export function AppShell({
     setActiveTab("rooms");
   }
 
-  const visibleToasts = toasts.filter(
-    (b) => !(activeTab === "rooms" && activeRoomCode === b.roomCode)
-  );
+  const visibleToasts = muteBroadcasts
+    ? []
+    : toasts.filter(
+        (b) => !(activeTab === "rooms" && activeRoomCode === b.roomCode)
+      );
+  const takeoverToast = visibleToasts.find((b) => (b.combo ?? 1) >= 200) ?? null;
 
   return (
     <div className="min-h-dvh flex flex-col md:flex-row">
+      {/* 200+ Combo Fullscreen Takeover */}
+      {takeoverToast && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[95] flex flex-col items-center justify-center p-6 text-center animate-pop-in"
+          style={{
+            backgroundColor: "var(--md-error-container)",
+            color: "var(--md-on-error-container)",
+          }}
+        >
+          <div className="max-w-xl space-y-5">
+            <Megaphone className="w-14 h-14 mx-auto" />
+            <div className="text-3xl sm:text-5xl font-black leading-tight break-words">
+              @{takeoverToast.username}：{takeoverToast.message}
+            </div>
+            <div className="text-xl font-black">
+              ×{takeoverToast.combo} · 房间 {takeoverToast.roomCode}
+            </div>
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const code = takeoverToast.roomCode;
+                  setToasts((prev) =>
+                    prev.filter((x) => x.id !== takeoverToast.id)
+                  );
+                  joinRoomFromAnywhere(code);
+                }}
+                className="m3-btn-filled px-6 py-3 text-sm cursor-pointer"
+              >
+                马上进房
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setToasts((prev) =>
+                    prev.filter((x) => x.id !== takeoverToast.id)
+                  )
+                }
+                className="m3-btn-outlined px-5 py-3 text-sm cursor-pointer"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Desktop Left M3 Navigation Rail */}
       <aside
         className="hidden md:flex md:flex-col md:w-60 lg:w-64 shrink-0 border-r p-4 sticky top-0 h-dvh justify-between"
@@ -176,6 +264,40 @@ export function AppShell({
         </div>
 
         <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <span
+              className="text-[11px] font-medium"
+              style={{ color: "var(--md-on-surface-variant)" }}
+            >
+              广播通知
+            </span>
+            <button
+              type="button"
+              onClick={toggleMuteBroadcasts}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition"
+              style={{
+                backgroundColor: muteBroadcasts
+                  ? "var(--md-surface-container-highest)"
+                  : "var(--md-primary-container)",
+                color: muteBroadcasts
+                  ? "var(--md-on-surface-variant)"
+                  : "var(--md-on-primary-container)",
+              }}
+              title={muteBroadcasts ? "点击开启广播通知" : "点击屏蔽所有广播通知"}
+            >
+              {muteBroadcasts ? (
+                <>
+                  <BellOff className="w-3.5 h-3.5" />
+                  已屏蔽
+                </>
+              ) : (
+                <>
+                  <Bell className="w-3.5 h-3.5" />
+                  已开启
+                </>
+              )}
+            </button>
+          </div>
           <div className="flex items-center justify-between px-1">
             <span
               className="text-[11px] font-medium"
@@ -234,6 +356,27 @@ export function AppShell({
           <div className="font-bold text-sm truncate">今天吃什么</div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleMuteBroadcasts}
+            className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition"
+            style={{
+              backgroundColor: muteBroadcasts
+                ? "var(--md-surface-container-highest)"
+                : "var(--md-surface-container)",
+              color: muteBroadcasts
+                ? "var(--md-outline)"
+                : "var(--md-primary)",
+            }}
+            aria-label={muteBroadcasts ? "开启广播通知" : "屏蔽所有通知"}
+            title={muteBroadcasts ? "已屏蔽通知（点击开启）" : "屏蔽所有通知"}
+          >
+            {muteBroadcasts ? (
+              <BellOff className="w-4 h-4" />
+            ) : (
+              <Bell className="w-4 h-4" />
+            )}
+          </button>
           <ThemeToggle compact />
           <button
             type="button"
@@ -249,27 +392,33 @@ export function AppShell({
         </div>
       </header>
 
-      {/* Global Top-Right Broadcast Stack (3.5 slots, bottom half faded, 5s auto-dismiss) */}
+      {/* Global Broadcast Stack (deduped in-place; mobile compact 1-slot below header, desktop 3.5 slots) */}
       {visibleToasts.length > 0 && (
         <div
-          className="fixed top-4 right-4 z-50 w-[min(22rem,calc(100vw-2rem))] max-h-[268px] overflow-hidden pointer-events-none flex flex-col gap-2"
-          style={{
-            maskImage:
-              "linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%)",
-            WebkitMaskImage:
-              "linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%)",
-          }}
+          className="fixed top-14 left-3 right-3 md:left-auto md:top-4 md:right-4 z-50 md:w-[22rem] md:max-h-[268px] overflow-hidden pointer-events-none flex flex-col gap-2"
+          style={
+            visibleToasts.length >= 4
+              ? {
+                  maskImage:
+                    "linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%)",
+                  WebkitMaskImage:
+                    "linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%)",
+                }
+              : undefined
+          }
         >
-          {visibleToasts.map((b) => {
+          {visibleToasts.map((b, idx) => {
             const age = nowMs - b.receivedAt;
             const fading = age >= 4300;
-            const heat = Math.min(1, ((b.combo ?? 1) - 1) / 9);
+            const heat = Math.min(1, ((b.combo ?? 1) - 1) / 49);
             const bluePct = Math.round((1 - heat) * 100);
             const redPct = Math.round(heat * 100);
             return (
               <div
-                key={b.id}
-                className={`animate-pop-in pointer-events-auto min-h-[68px] shrink-0 rounded-2xl px-3.5 py-2.5 shadow-xl border flex items-center justify-between gap-2.5 transition-all duration-500 ${
+                key={`${b.roomCode}-${b.username}`}
+                className={`${
+                  idx > 0 ? "hidden md:flex" : "flex"
+                } animate-pop-in pointer-events-auto min-h-[60px] md:min-h-[68px] shrink-0 rounded-2xl px-3.5 py-2 md:py-2.5 shadow-xl border items-center justify-between gap-2.5 transition-all duration-500 ${
                   fading ? "opacity-0 -translate-y-1" : "opacity-100"
                 }`}
                 style={{
