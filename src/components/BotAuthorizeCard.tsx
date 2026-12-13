@@ -53,7 +53,8 @@ export function BotAuthorizeCard({
         setResult({
           status: "approved",
           message:
-            data.message || "绑定成功！请回到 QQ 私聊发送 /status 确认状态。",
+            data.message ||
+            "授权已批准！请回到 QQ 私聊等待机器人自动完成绑定（约 3 秒内）。",
         });
       } else if (res.ok && data.status === "rejected") {
         setResult({
@@ -316,7 +317,7 @@ export function BotAuthorizeCard({
                 onClick={() => submitDecision("approve")}
                 className="m3-btn-filled py-3 text-sm font-semibold cursor-pointer"
               >
-                {submitting === "approve" ? "正在同步..." : "同意授权"}
+                {submitting === "approve" ? "提交中..." : "同意授权"}
               </button>
             </div>
           </div>
