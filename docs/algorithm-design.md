@@ -1,7 +1,7 @@
-﻿# 随机算法接入设计 v0.1
+﻿# 随机算法接入设计（v1.0 已实现）
 
-数据包：`info/tongji-jiading-v1.0.0.zip`（`schemaVersion 1.0.0`，12 个区域，474 条）。
-模拟脚本：`sim.py`（见对话 scratch，使用真实数据）。
+数据包：`resources/tongji-jiading/`（来自 `tongji-jiading-v1.0.0.zip`，`schemaVersion 1.0.0`，12 个区域，474 条）。
+实现与单元测试：`src/lib/decision-engine/engine.ts`、`src/lib/decision-engine/engine.test.ts`。
 
 ## 1. 数据使用约定
 
@@ -112,5 +112,5 @@
 - 单人想吃火锅：只会出现 绿苑路 / 嘉实 的火锅店，各约 50%。
 - 想吃被他人「不吃」否决：回到常规抽取；「不吃辣」会保留不辣的火锅店。
 - 想吃只在一个大区域命中：该区域直接 100%。
-- 第一段已按份数加权（区域权重取区域内最大份数），三人火锅 + 一人日料时日料的占比下降，见对话中的模拟。
+- 第一段已按份数加权（区域权重取区域内最大份数），三人火锅 + 一人日料时日料的占比下降，相关用例已固化至 `src/lib/decision-engine/engine.test.ts`。
 
