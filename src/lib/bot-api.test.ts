@@ -8,7 +8,6 @@ import { NextRequest } from "next/server";
 
 const SHARED_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const PUBLIC_ORIGIN = "https://eat.jeefy.top";
-const CALLBACK_URL = "https://bot.example.test/auth/callback";
 
 let tmpDir = "";
 
@@ -66,7 +65,6 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     process.env.EAT_DB_PATH = path.join(tmpDir, "eat.db");
     process.env.SITE_SHARED_SECRET = SHARED_SECRET;
     process.env.SITE_PUBLIC_ORIGIN = PUBLIC_ORIGIN;
-    process.env.BOT_CALLBACK_URL = CALLBACK_URL;
 
     const { getDb } = await import("./db");
     const db = getDb();
@@ -129,13 +127,15 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     assert.equal(data.error.code, "BOT_UNAUTHORIZED");
   });
 
-  it("授权全流程：生成一次性链接、幂等重放不延有效期、冲突返回 409、GET 只读、同意签名回调与 5xx 重试、409/拒绝撤销令牌", async () => {
+  it("授权轮询全流程：生成一次性链接、幂等重放不延有效期、轮询 pending/approved/consumed/rejected/expired、并发轮询只领一次令牌", async () => {
     const authRoute = await import("../app/api/bot/v1/authorizations/route");
+    const pollRoute = await import(
+      "../app/api/bot/v1/authorizations/[state]/route"
+    );
     const {
       approveAuthorizationRequest,
       getAuthorizationRequestByTicket,
       rejectAuthorizationRequest,
-      signCallbackBody,
       verifyAuthCsrfToken,
       computeAuthCsrfToken,
     } = await import("./bot-auth");
@@ -197,7 +197,33 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     assert.equal(r1Conflict.status, 409);
     assert.equal((await r1Conflict.json()).error.code, "IDEMPOTENCY_CONFLICT");
 
-    // 4. GET 查询票据只读，不消耗票据；CSRF 绑定用户和票据
+    // 4. 轮询鉴权、未知 state 与未授权时的 pending 状态
+    const pollUnauth = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${state1}`, { secret: "bad" }),
+      { params: Promise.resolve({ state: state1 }) }
+    );
+    assert.equal(pollUnauth.status, 401);
+    assert.equal((await pollUnauth.json()).error.code, "BOT_UNAUTHORIZED");
+
+    const pollMissing = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${hex64("no-such-state")}`),
+      { params: Promise.resolve({ state: hex64("no-such-state") }) }
+    );
+    assert.equal(pollMissing.status, 404);
+    assert.equal((await pollMissing.json()).error.code, "AUTH_NOT_FOUND");
+
+    const pollPending = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${state1}`),
+      { params: Promise.resolve({ state: state1 }) }
+    );
+    assert.equal(pollPending.status, 200);
+    assert.equal(pollPending.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await pollPending.json(), {
+      status: "pending",
+      expiresAt: d1.expiresAt,
+    });
+
+    // 5. GET 查询票据只读，不消耗票据；CSRF 绑定用户和票据
     const ticket1 = d1.authorizationUrl.split("/").pop()!;
     const recBefore = getAuthorizationRequestByTicket(ticket1, db)!;
     assert.equal(recBefore.status, "pending");
@@ -214,104 +240,54 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
       false
     );
 
-    // 5. 同意授权：模拟首次 503 后重试成功，并验证 HMAC-SHA256 签名与三字段严格正文
-    let attempts = 0;
-    const delivered: {
-      grant: { state: string; accessToken: string; expiresAt: string } | null;
-    } = { grant: null };
-    const approve1 = await approveAuthorizationRequest(ticket1, hostUser, {
-      db,
-      retryBackoffsMs: [10, 20],
-      fetcher: async (url, init) => {
-        attempts++;
-        assert.equal(url, CALLBACK_URL);
-        assert.equal(init.method, "POST");
-        assert.equal(init.redirect, "error");
-        const hdrs = init.headers as Record<string, string>;
-        const rawBody = String(init.body);
-        const parsed = JSON.parse(rawBody);
-        assert.deepEqual(
-          Object.keys(parsed).sort(),
-          ["accessToken", "expiresAt", "state"]
-        );
-        assert.equal(parsed.state, state1);
-        assert.match(parsed.accessToken, /^[A-Za-z0-9._~-]{32,1024}$/);
-        const ts = hdrs["X-Bot-Timestamp"];
-        assert.match(ts, /^\d{10}$/);
-        const expectedSig = signCallbackBody(rawBody, ts, SHARED_SECRET);
-        assert.equal(hdrs["X-Bot-Signature"], expectedSig);
-
-        if (attempts === 1) {
-          delivered.grant = parsed;
-          return new Response("busy", { status: 503 });
-        }
-        // 重试必须交付同一份三项内容（不另发新令牌）
-        assert.ok(delivered.grant);
-        assert.equal(parsed.accessToken, delivered.grant.accessToken);
-        assert.equal(parsed.expiresAt, delivered.grant.expiresAt);
-        assert.equal(parsed.state, delivered.grant.state);
-        return new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      },
-    });
+    // 6. 用户在授权页同意授权（不返回令牌给浏览器，数据库也不落盘明文令牌）
+    const approve1 = approveAuthorizationRequest(ticket1, hostUser, db);
     assert.equal(approve1.ok, true);
     assert.equal(approve1.status, "approved");
-    assert.equal(attempts, 2);
-    assert.ok(delivered.grant);
-    hostToken = delivered.grant.accessToken;
 
-    // 6. 已使用票据不能再次签发
-    const approveAgain = await approveAuthorizationRequest(ticket1, hostUser, {
-      db,
-      retryBackoffsMs: [],
-      fetcher: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    });
+    // 已使用票据不能再次同意
+    const approveAgain = approveAuthorizationRequest(ticket1, hostUser, db);
     assert.equal(approveAgain.ok, false);
     assert.equal(approveAgain.httpStatus, 409);
 
-    // 7. 回调返回 409 时必须自动撤销未交付令牌
-    const state409 = hex64("login-409");
-    const r409 = await authRoute.POST(
-      makeBotReq("/api/bot/v1/authorizations", {
-        method: "POST",
-        idempotencyKey: hex64("idem-409"),
-        body: { state: state409 },
-      })
+    // 7. 机器人并发轮询：仅一次返回 approved + accessToken，另一次返回 consumed
+    const [pA, pB] = await Promise.all([
+      pollRoute.GET(makeBotReq(`/api/bot/v1/authorizations/${state1}`), {
+        params: Promise.resolve({ state: state1 }),
+      }),
+      pollRoute.GET(makeBotReq(`/api/bot/v1/authorizations/${state1}`), {
+        params: Promise.resolve({ state: state1 }),
+      }),
+    ]);
+    assert.equal(pA.status, 200);
+    assert.equal(pB.status, 200);
+    const bodyA = await pA.json();
+    const bodyB = await pB.json();
+    const statuses = [bodyA.status, bodyB.status].sort();
+    assert.deepEqual(statuses, ["approved", "consumed"]);
+    const claimed = bodyA.status === "approved" ? bodyA : bodyB;
+    assert.match(claimed.accessToken, /^[A-Za-z0-9._~-]{32,1024}$/);
+    assert.match(
+      claimed.expiresAt,
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
     );
-    const ticket409 = (await r409.json()).authorizationUrl.split("/").pop()!;
-    let leakedToken = "";
-    const approve409 = await approveAuthorizationRequest(ticket409, guestUser, {
-      db,
-      retryBackoffsMs: [],
-      fetcher: async (_url, init) => {
-        leakedToken = JSON.parse(String(init.body)).accessToken;
-        return new Response(JSON.stringify({ error: "stale" }), { status: 409 });
-      },
-    });
-    assert.equal(approve409.ok, false);
-    assert.equal(approve409.httpStatus, 409);
+    hostToken = claimed.accessToken;
 
-    // 确认被撤销的令牌无法访问房间接口
-    const roomsRoute = await import("../app/api/bot/v1/rooms/route");
-    const revokedRes = await roomsRoute.POST(
-      makeBotReq("/api/bot/v1/rooms", {
-        method: "POST",
-        token: leakedToken,
-        idempotencyKey: hex64("revoked-409-check"),
-        body: {},
-      })
+    // 再次轮询始终返回 consumed，不再重发令牌
+    const pollAfterClaim = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${state1}`),
+      { params: Promise.resolve({ state: state1 }) }
     );
-    assert.equal(revokedRes.status, 401);
-    assert.equal((await revokedRes.json()).error.code, "TOKEN_INVALID");
+    assert.equal(pollAfterClaim.status, 200);
+    assert.deepEqual(await pollAfterClaim.json(), { status: "consumed" });
 
-    // 8. 拒绝票据后不能再签发
+    // 8. 拒绝票据后轮询返回 rejected，且不能再同意
+    const stateRej = hex64("login-rej");
     const rRej = await authRoute.POST(
       makeBotReq("/api/bot/v1/authorizations", {
         method: "POST",
         idempotencyKey: hex64("idem-rej"),
-        body: { state: hex64("login-rej") },
+        body: { state: stateRej },
       })
     );
     const ticketRej = (await rRej.json()).authorizationUrl.split("/").pop()!;
@@ -319,30 +295,56 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     assert.equal(rejRes.ok, true);
     assert.equal(rejRes.status, "rejected");
 
-    const approveAfterRej = await approveAuthorizationRequest(ticketRej, guestUser, {
-      db,
-      retryBackoffsMs: [],
-      fetcher: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    });
+    const pollRej = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${stateRej}`),
+      { params: Promise.resolve({ state: stateRej }) }
+    );
+    assert.equal(pollRej.status, 200);
+    assert.deepEqual(await pollRej.json(), { status: "rejected" });
+
+    const approveAfterRej = approveAuthorizationRequest(ticketRej, guestUser, db);
     assert.equal(approveAfterRej.ok, false);
 
-    // 9. 为小周签发正式令牌用于后续房间联调
+    // 9. 过期的待授权请求轮询返回 expired
+    const stateExp = hex64("login-exp");
+    const rExp = await authRoute.POST(
+      makeBotReq("/api/bot/v1/authorizations", {
+        method: "POST",
+        idempotencyKey: hex64("idem-exp"),
+        body: { state: stateExp },
+      })
+    );
+    assert.equal(rExp.status, 201);
+    db.prepare(
+      "UPDATE bot_auth_requests SET expires_at = ? WHERE state = ?"
+    ).run("2020-01-01T00:00:00.000Z", stateExp);
+
+    const pollExp = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${stateExp}`),
+      { params: Promise.resolve({ state: stateExp }) }
+    );
+    assert.equal(pollExp.status, 200);
+    assert.deepEqual(await pollExp.json(), { status: "expired" });
+
+    // 10. 为小周签发正式令牌用于后续房间联调
+    const stateGuest = hex64("login-guest");
     const rGuest = await authRoute.POST(
       makeBotReq("/api/bot/v1/authorizations", {
         method: "POST",
         idempotencyKey: hex64("idem-guest"),
-        body: { state: hex64("login-guest") },
+        body: { state: stateGuest },
       })
     );
     const ticketGuest = (await rGuest.json()).authorizationUrl.split("/").pop()!;
-    await approveAuthorizationRequest(ticketGuest, guestUser, {
-      db,
-      retryBackoffsMs: [],
-      fetcher: async (_url, init) => {
-        guestToken = JSON.parse(String(init.body)).accessToken;
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      },
-    });
+    assert.equal(approveAuthorizationRequest(ticketGuest, guestUser, db).ok, true);
+
+    const pollGuest = await pollRoute.GET(
+      makeBotReq(`/api/bot/v1/authorizations/${stateGuest}`),
+      { params: Promise.resolve({ state: stateGuest }) }
+    );
+    const guestClaim = await pollGuest.json();
+    assert.equal(guestClaim.status, "approved");
+    guestToken = guestClaim.accessToken;
     assert.ok(guestToken);
   });
 

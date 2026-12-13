@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const result = await approveAuthorizationRequest(body.ticket, user, { db });
+  const result = approveAuthorizationRequest(body.ticket, user, db);
   return noStoreJson(
     {
       status: result.status,

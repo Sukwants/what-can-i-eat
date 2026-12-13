@@ -10,6 +10,7 @@ export type BotErrorCode =
   | "TOKEN_INVALID"
   | "FORBIDDEN"
   | "NOT_MEMBER"
+  | "AUTH_NOT_FOUND"
   | "ROOM_NOT_FOUND"
   | "ROOM_CLOSED"
   | "STALE_VERSION"
@@ -242,6 +243,7 @@ export function saveIdempotencyInTx(
 
 export type RateLimitBucket =
   | "auth"
+  | "auth_poll"
   | "create_room"
   | "read_room"
   | "write_room"
@@ -252,6 +254,7 @@ const RATE_LIMIT_CONFIG: Record<
   { limit: number; windowMs: number }
 > = {
   auth: { limit: 60, windowMs: 60_000 },
+  auth_poll: { limit: 40, windowMs: 60_000 },
   create_room: { limit: 20, windowMs: 60_000 },
   read_room: { limit: 120, windowMs: 60_000 },
   write_room: { limit: 120, windowMs: 60_000 },

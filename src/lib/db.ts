@@ -150,10 +150,11 @@ function initSchema(db: DatabaseSync) {
       id TEXT PRIMARY KEY,
       ticket_hash TEXT UNIQUE NOT NULL,
       state TEXT UNIQUE NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected', 'failed')) DEFAULT 'pending',
+      status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected', 'consumed')) DEFAULT 'pending',
       user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       expires_at TEXT NOT NULL,
       consumed_at TEXT,
+      delivered_at TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -207,6 +208,52 @@ function initSchema(db: DatabaseSync) {
   addColumnIfMissing(db, "rooms", "group_ids", "TEXT NOT NULL DEFAULT '[]'");
   addColumnIfMissing(db, "rooms", "draw_state", "TEXT NOT NULL DEFAULT '{}'");
   addColumnIfMissing(db, "rooms", "version", "INTEGER NOT NULL DEFAULT 1");
+
+  // 若旧库已按回调版建表（CHECK 约束不含 'consumed'），幂等迁移到轮询版表结构
+  const botAuthTable = db
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_auth_requests'"
+    )
+    .get() as { sql: string } | undefined;
+  if (botAuthTable && !botAuthTable.sql.includes("'consumed'")) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE bot_auth_requests_new (
+        id TEXT PRIMARY KEY,
+        ticket_hash TEXT UNIQUE NOT NULL,
+        state TEXT UNIQUE NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected', 'consumed')) DEFAULT 'pending',
+        user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        delivered_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO bot_auth_requests_new
+        (id, ticket_hash, state, status, user_id, expires_at, consumed_at, delivered_at, created_at)
+      SELECT
+        id,
+        ticket_hash,
+        state,
+        CASE
+          WHEN status = 'approved' THEN 'consumed'
+          WHEN status = 'failed' THEN 'rejected'
+          ELSE status
+        END,
+        user_id,
+        expires_at,
+        consumed_at,
+        CASE WHEN status = 'approved' THEN consumed_at ELSE NULL END,
+        created_at
+      FROM bot_auth_requests;
+      DROP TABLE bot_auth_requests;
+      ALTER TABLE bot_auth_requests_new RENAME TO bot_auth_requests;
+      CREATE INDEX IF NOT EXISTS idx_bot_auth_requests_expires ON bot_auth_requests(expires_at);
+      COMMIT;
+    `);
+  } else {
+    addColumnIfMissing(db, "bot_auth_requests", "delivered_at", "TEXT");
+  }
   db.exec(
     "UPDATE checkins SET meal_date = date(created_at, '+8 hours') WHERE meal_date IS NULL"
   );
