@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
-import { getDb } from "@/lib/db";
-import { listZones } from "@/lib/queries";
+import { getDb, withImmediateTransaction } from "@/lib/db";
+import { bumpActiveRoomVersions, listZones } from "@/lib/queries";
+import { emitRoomUpdate } from "@/lib/room-events";
 
 export async function GET() {
   const { error } = await requireAdmin();
@@ -31,24 +32,33 @@ export async function POST(req: NextRequest) {
   }
 
   const db = getDb();
-  const maxRow = db
-    .prepare("SELECT COALESCE(MAX(sort_order), 0) as max_order FROM zones")
-    .get() as { max_order: number };
-  const sortOrder =
-    typeof body.sortOrder === "number"
-      ? body.sortOrder
-      : Number(maxRow.max_order) + 1;
-
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
+  let sortOrder = 0;
+  let affectedRooms: string[] = [];
   try {
-    db.prepare(
-      `INSERT INTO zones (id, name, description, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?)`
-    ).run(id, name, description, sortOrder, now);
+    withImmediateTransaction(db, () => {
+      const maxRow = db
+        .prepare("SELECT COALESCE(MAX(sort_order), 0) as max_order FROM zones")
+        .get() as { max_order: number };
+      sortOrder =
+        typeof body.sortOrder === "number"
+          ? body.sortOrder
+          : Number(maxRow.max_order) + 1;
+
+      db.prepare(
+        `INSERT INTO zones (id, name, description, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(id, name, description, sortOrder, now);
+      affectedRooms = bumpActiveRoomVersions();
+    });
   } catch {
     return NextResponse.json({ error: "该大区域名称已存在" }, { status: 409 });
+  }
+
+  for (const code of affectedRooms) {
+    emitRoomUpdate(code);
   }
 
   return NextResponse.json(

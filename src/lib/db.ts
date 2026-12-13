@@ -18,6 +18,7 @@ function initSchema(db: DatabaseSync) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -145,6 +146,42 @@ function initSchema(db: DatabaseSync) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS bot_auth_requests (
+      id TEXT PRIMARY KEY,
+      ticket_hash TEXT UNIQUE NOT NULL,
+      state TEXT UNIQUE NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected', 'failed')) DEFAULT 'pending',
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      expires_at TEXT NOT NULL,
+      consumed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bot_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT UNIQUE NOT NULL,
+      label TEXT NOT NULL DEFAULT 'QQ 机器人',
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS bot_idempotency_keys (
+      client_id TEXT NOT NULL,
+      user_scope TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      method TEXT NOT NULL,
+      path TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
+      status_code INTEGER NOT NULL,
+      response_body TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      PRIMARY KEY (client_id, user_scope, idempotency_key)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_windows_restaurant ON windows(restaurant_id);
     CREATE INDEX IF NOT EXISTS idx_restaurants_zone ON restaurants(zone_id);
     CREATE INDEX IF NOT EXISTS idx_revisions_restaurant ON restaurant_revisions(restaurant_id, created_at);
@@ -152,6 +189,9 @@ function initSchema(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_checkins_user ON checkins(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_comments_restaurant ON comments(restaurant_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_broadcasts_created ON broadcasts(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bot_auth_requests_expires ON bot_auth_requests(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_bot_tokens_user ON bot_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_bot_idempotency_expires ON bot_idempotency_keys(expires_at);
   `);
 
   // ---- 增量迁移（幂等） ----
@@ -166,6 +206,7 @@ function initSchema(db: DatabaseSync) {
   addColumnIfMissing(db, "room_members", "no_explore", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(db, "rooms", "group_ids", "TEXT NOT NULL DEFAULT '[]'");
   addColumnIfMissing(db, "rooms", "draw_state", "TEXT NOT NULL DEFAULT '{}'");
+  addColumnIfMissing(db, "rooms", "version", "INTEGER NOT NULL DEFAULT 1");
   db.exec(
     "UPDATE checkins SET meal_date = date(created_at, '+8 hours') WHERE meal_date IS NULL"
   );
@@ -218,6 +259,25 @@ export function generateRoomCode(): string {
     code += chars[crypto.randomInt(0, chars.length)];
   }
   return code;
+}
+
+export function withImmediateTransaction<T>(
+  db: DatabaseSync,
+  fn: () => T
+): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore rollback error when already rolled back
+    }
+    throw err;
+  }
 }
 
 export function safeParseStringArray(raw: unknown): string[] {

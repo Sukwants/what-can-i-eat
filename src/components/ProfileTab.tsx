@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban,
+  Bot,
   Check,
   Clock,
   Heart,
@@ -17,6 +18,7 @@ import {
 import { AdminPanel } from "./AdminPanel";
 import { ConditionPicker } from "./ConditionPicker";
 import type {
+  BotTokenSummary,
   Restaurant,
   RoundConditionDefaults,
   UserCheckin,
@@ -76,6 +78,8 @@ export function ProfileTab({
   const [defaultsError, setDefaultsError] = useState<string | null>(null);
   const saveSeqRef = useRef(0);
   const [checkins, setCheckins] = useState<UserCheckin[]>([]);
+  const [botTokens, setBotTokens] = useState<BotTokenSummary[]>([]);
+  const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editRestId, setEditRestId] = useState("");
   const [editWinId, setEditWinId] = useState("");
@@ -99,6 +103,36 @@ export function ProfileTab({
       })
       .catch(() => {});
   }, [restaurants]);
+
+  useEffect(() => {
+    fetch("/api/bot/tokens")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.tokens)) setBotTokens(data.tokens);
+      })
+      .catch(() => {});
+  }, []);
+
+  async function revokeBotToken(id: string) {
+    setRevokingTokenId(id);
+    try {
+      const res = await fetch("/api/bot/tokens", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.tokens)) {
+          setBotTokens(data.tokens);
+        } else {
+          setBotTokens((prev) => prev.filter((t) => t.id !== id));
+        }
+      }
+    } finally {
+      setRevokingTokenId(null);
+    }
+  }
 
   function startEditCheckin(c: UserCheckin) {
     setEditingId(c.id);
@@ -633,6 +667,59 @@ export function ProfileTab({
                 </div>
               );
             })}
+          </div>
+        )}
+      </section>
+
+      {/* Authorized QQ Bot Sessions */}
+      <section className="m3-card p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold flex items-center gap-1.5">
+            <Bot className="w-4 h-4" style={{ color: "var(--md-primary)" }} />
+            QQ 机器人授权 ({botTokens.length})
+          </h3>
+        </div>
+        {botTokens.length === 0 ? (
+          <p className="text-xs" style={{ color: "var(--md-outline)" }}>
+            暂无已授权的 QQ 机器人会话（可在 QQ 私聊机器人发送 /login 绑定）
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {botTokens.map((t) => (
+              <div
+                key={t.id}
+                className="rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+                style={{ backgroundColor: "var(--md-surface-container)" }}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">{t.label}</div>
+                  <div
+                    className="text-[11px] mt-0.5"
+                    style={{ color: "var(--md-on-surface-variant)" }}
+                  >
+                    到期{" "}
+                    {new Date(t.expiresAt).toLocaleDateString("zh-CN")}
+                    {t.lastUsedAt
+                      ? ` · 最近使用 ${new Date(t.lastUsedAt).toLocaleString("zh-CN", {
+                          month: "2-digit",
+                          day: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}`
+                      : " · 尚未使用"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={revokingTokenId === t.id}
+                  onClick={() => revokeBotToken(t.id)}
+                  className="m3-btn-outlined px-3 py-1 text-xs font-semibold shrink-0 cursor-pointer"
+                  style={{ color: "var(--md-error)" }}
+                >
+                  {revokingTokenId === t.id ? "撤销中..." : "撤销"}
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </section>
