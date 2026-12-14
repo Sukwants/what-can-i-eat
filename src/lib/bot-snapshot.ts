@@ -45,7 +45,7 @@ function normalizeMemberRegion(region: string): string {
  */
 export function toBotRoomSnapshot(
   room: RoomDetail,
-  viewer: UserPublic,
+  viewer: UserPublic | null,
   zones: Zone[] = listZones(),
   restaurants: Restaurant[] = listRestaurants()
 ): BotRoomSnapshot {
@@ -57,9 +57,10 @@ export function toBotRoomSnapshot(
   const groupIds = room.groupIds.filter((id) => validGroupIdSet.has(id));
 
   const labelMap = buildTokenLabelMap(restaurants);
-  const viewerMember = room.members.find((m) => m.userId === viewer.id) ?? null;
+  const viewerMember = room.members.find((m) => m.userId === viewer?.id) ?? null;
 
   const members: BotRoomMemberSummary[] = room.members.map((m) => ({
+    userId: m.userId,
     username: m.username,
     region: normalizeMemberRegion(m.region),
     isHost: m.isHost,
@@ -100,6 +101,7 @@ export function toBotRoomSnapshot(
   }
 
   return {
+    roomId: room.code + ":" + room.createdAt,
     code: room.code,
     version: room.version,
     hostUsername: room.hostUsername,
@@ -110,7 +112,7 @@ export function toBotRoomSnapshot(
     groups,
     groupIds,
     viewer: {
-      canManage: room.hostUserId === viewer.id || viewer.role === "admin",
+      canManage: room.hostUserId === viewer?.id || viewer?.role === "admin",
       joined: Boolean(viewerMember),
       ready: viewerMember ? viewerMember.ready : false,
     },

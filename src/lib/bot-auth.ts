@@ -406,7 +406,7 @@ export function approveAuthorizationRequest(
 
 export type AuthorizationPollResult =
   | { status: "pending"; expiresAt: string }
-  | { status: "approved"; accessToken: string; expiresAt: string }
+  | { status: "approved"; userId: string; accessToken: string; expiresAt: string }
   | { status: "rejected" }
   | { status: "expired" }
   | { status: "consumed" };
@@ -504,6 +504,7 @@ export function pollAuthorizationByState(
 
     return {
       status: "approved" as const,
+      userId: row.user_id,
       accessToken,
       expiresAt: tokenExpiresAt,
     };

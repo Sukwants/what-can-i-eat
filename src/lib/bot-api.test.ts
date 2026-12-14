@@ -105,8 +105,27 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     ).run(hostUserId, anyRest.id, now);
   });
 
-  after(() => {
+  it("事件流鉴权、初始化游标与断点重放", async () => {
+    const stream = await import("../app/api/bot/v1/events/route");
+    const db = (await import("./db")).getDb();
+    assert.equal((await stream.GET(makeBotReq("/", { secret: null }))).status, 401);
+    const initial = await stream.GET(makeBotReq("/"));
+    const reader = initial.body!.getReader();
+    const reset = new TextDecoder().decode((await reader.read()).value);
+    assert.match(reset, /event: reset/);
+    await reader.cancel();
+    db.prepare("INSERT INTO bot_events(type, room_id, code, version) VALUES ('room.updated','AB23:t','AB23',2)").run();
+    const request = makeBotReq("/");
+    request.headers.set("Last-Event-ID", reset.match(/id: (\d+)/)![1]);
+    const replay = (await stream.GET(request)).body!.getReader();
+    await replay.read(); // heartbeat
+    assert.match(new TextDecoder().decode((await replay.read()).value), /event: room.updated/);
+    await replay.cancel();
+  });
+
+  after(async () => {
     if (tmpDir) {
+      (await import("./db")).getDb().close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -266,6 +285,10 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     const statuses = [bodyA.status, bodyB.status].sort();
     assert.deepEqual(statuses, ["approved", "consumed"]);
     const claimed = bodyA.status === "approved" ? bodyA : bodyB;
+    assert.equal(claimed.userId, hostUserId);
+    const me = await import("../app/api/bot/v1/me/route");
+    const identity = await me.GET(makeBotReq("/api/bot/v1/me", { token: claimed.accessToken }));
+    assert.deepEqual(await identity.json(), { userId: hostUserId });
     assert.match(claimed.accessToken, /^[A-Za-z0-9._~-]{32,1024}$/);
     assert.match(
       claimed.expiresAt,
@@ -382,9 +405,11 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
       joined: true,
       ready: false,
     });
-    // 摘要验证：想吃最多前 2 项、带拉黑计数、无 drawnIds/userId
+    // 摘要验证：想吃最多前 2 项、带拉黑计数、无 drawnIds
     assert.equal(created1.room.members.length, 1);
+    assert.ok(created1.room.roomId.startsWith(created1.room.code + ":"));
     assert.deepEqual(created1.room.members[0], {
+      userId: hostUserId,
       username: "小林",
       region: "上海",
       isHost: true,
@@ -396,6 +421,12 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     });
     assert.equal("drawnIds" in created1.room.drawState, false);
     assert.equal(created1.room.resultRestaurant, null);
+    const snapshots = await import("../app/api/bot/v1/events/rooms/[roomId]/route");
+    const context = { params: Promise.resolve({ roomId: created1.room.roomId }) };
+    assert.equal((await snapshots.GET(makeBotReq("/", { secret: null }), context)).status, 401);
+    const snapshot = await (await snapshots.GET(makeBotReq("/"), context)).json();
+    assert.equal(snapshot.room.viewer.canManage, false);
+    assert.equal(snapshot.room.members[0].userId, hostUserId);
     assert.equal(created1.room.resultReason, null);
 
     const c1Replay = await roomsRoute.POST(
@@ -458,6 +489,7 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     assert.equal(afterJoin.members.length, 2);
     assert.equal(afterJoin.drawState.lockedGroupId, null);
     assert.deepEqual(afterJoin.members[1], {
+      userId: guestUserId,
       username: "小周",
       region: "",
       isHost: false,
