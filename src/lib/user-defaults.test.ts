@@ -12,8 +12,9 @@ describe("本轮条件个人缺省值 (Issue #8)", () => {
     process.env.EAT_DB_PATH = path.join(tmpDir, "eat.db");
   });
 
-  after(() => {
+  after(async () => {
     if (tmpDir) {
+      (await import("./db")).getDb().close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
