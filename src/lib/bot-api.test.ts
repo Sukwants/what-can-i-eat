@@ -105,6 +105,24 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     ).run(hostUserId, anyRest.id, now);
   });
 
+  it("事件流鉴权、初始化游标与断点重放", async () => {
+    const stream = await import("../app/api/bot/v1/events/route");
+    const db = (await import("./db")).getDb();
+    assert.equal((await stream.GET(makeBotReq("/", { secret: null }))).status, 401);
+    const initial = await stream.GET(makeBotReq("/"));
+    const reader = initial.body!.getReader();
+    const reset = new TextDecoder().decode((await reader.read()).value);
+    assert.match(reset, /event: reset/);
+    await reader.cancel();
+    db.prepare("INSERT INTO bot_events(type, room_id, code, version) VALUES ('room.updated','AB23:t','AB23',2)").run();
+    const request = makeBotReq("/");
+    request.headers.set("Last-Event-ID", reset.match(/id: (\d+)/)![1]);
+    const replay = (await stream.GET(request)).body!.getReader();
+    await replay.read(); // heartbeat
+    assert.match(new TextDecoder().decode((await replay.read()).value), /event: room.updated/);
+    await replay.cancel();
+  });
+
   after(async () => {
     if (tmpDir) {
       (await import("./db")).getDb().close();
@@ -403,6 +421,12 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     });
     assert.equal("drawnIds" in created1.room.drawState, false);
     assert.equal(created1.room.resultRestaurant, null);
+    const snapshots = await import("../app/api/bot/v1/events/rooms/[roomId]/route");
+    const context = { params: Promise.resolve({ roomId: created1.room.roomId }) };
+    assert.equal((await snapshots.GET(makeBotReq("/", { secret: null }), context)).status, 401);
+    const snapshot = await (await snapshots.GET(makeBotReq("/"), context)).json();
+    assert.equal(snapshot.room.viewer.canManage, false);
+    assert.equal(snapshot.room.members[0].userId, hostUserId);
     assert.equal(created1.room.resultReason, null);
 
     const c1Replay = await roomsRoute.POST(

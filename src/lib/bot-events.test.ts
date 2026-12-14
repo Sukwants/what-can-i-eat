@@ -18,7 +18,12 @@ test("room events commit with the mutation and roll back with it", () => {
     UPDATE rooms SET version=2;
     UPDATE rooms SET version=3, draw_count=1, status='drawn';
     UPDATE rooms SET version=4, status='closed';`);
-  assert.deepEqual(db.prepare("SELECT type FROM bot_events ORDER BY id").all().map(r => r.type),
-    ["room.updated", "room.restaurant_drawn", "room.closed"]);
+  assert.deepEqual(
+    db
+      .prepare("SELECT type FROM bot_events ORDER BY id")
+      .all()
+      .map((r) => r.type),
+    ["room.updated", "room.restaurant_drawn", "room.closed"],
+  );
   db.close();
 });
