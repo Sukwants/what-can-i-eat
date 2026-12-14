@@ -1,3 +1,4 @@
+import { initBotBroadcast } from "./bot-broadcast";
 import { initBotEvents } from "./bot-events";
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
@@ -286,6 +287,7 @@ export function getDb(): DatabaseSync {
     const db = new DatabaseSync(dbPath);
     initSchema(db);
     initBotEvents(db);
+    initBotBroadcast(db);
     seedIfEmpty(db);
     ensureDataPack(db);
     globalForDb.__eatDb = db;
