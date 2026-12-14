@@ -1,3 +1,4 @@
+import { initBotEvents } from "./bot-events";
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -284,6 +285,7 @@ export function getDb(): DatabaseSync {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const db = new DatabaseSync(dbPath);
     initSchema(db);
+    initBotEvents(db);
     seedIfEmpty(db);
     ensureDataPack(db);
     globalForDb.__eatDb = db;

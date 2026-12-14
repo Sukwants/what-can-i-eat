@@ -125,6 +125,10 @@ export function executeRoomDrawInTx(
         )
         .run(JSON.stringify(nextDrawState), now, room.code, targetVersion);
       if (res.changes !== 1) throw new RoomVersionConflictError();
+      // Redrawing the same group may leave draw_state byte-for-byte identical.
+      db.prepare(
+        "UPDATE bot_events SET type = 'room.group_drawn' WHERE room_id = ? AND version = ? AND type = 'room.updated'"
+      ).run(room.code + ":" + room.createdAt, targetVersion + 1);
     }
     return getRoomDetail(room.code);
   }
