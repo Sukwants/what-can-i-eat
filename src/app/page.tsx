@@ -12,6 +12,7 @@ export default async function HomePage({
 }) {
   const user = await getCurrentUser();
   const params = await searchParams;
+  const icpBeian = process.env.ICP_BEIAN;
 
   if (!user) {
     return (
@@ -19,6 +20,7 @@ export default async function HomePage({
         initialUsername={params.u ?? ""}
         initialToken={params.t ?? ""}
         redirectTo="/"
+        icpBeian={icpBeian}
       />
     );
   }
@@ -31,6 +33,7 @@ export default async function HomePage({
       initialUser={user}
       initialZones={zones}
       initialRestaurants={restaurants}
+      icpBeian={icpBeian}
     />
   );
 }

@@ -219,6 +219,34 @@ export function RoomsTab({
     [room, user.id]
   );
 
+  const tokenLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const z of zones) {
+      map.set(z.id, z.name);
+    }
+    for (const r of restaurants) {
+      map.set(r.id, r.name);
+      if (r.kind === "canteen") {
+        for (const w of r.windows) {
+          if (w.floorId && !map.has(w.floorId)) {
+            map.set(w.floorId, `${r.name} ${w.floorLabel || w.floorId}`);
+          }
+          map.set(w.id, w.name);
+        }
+      }
+    }
+    return map;
+  }, [zones, restaurants]);
+
+  const formatConditionList = useCallback(
+    (tokens: string[], maxItems = 2) => {
+      const labels = tokens.map((t) => tokenLabelMap.get(t) ?? t);
+      if (labels.length <= maxItems) return labels.join("、");
+      return `${labels.slice(0, maxItems).join("、")} 等${labels.length}项`;
+    },
+    [tokenLabelMap]
+  );
+
   useEffect(() => {
     if (
       room &&
@@ -526,13 +554,13 @@ export function RoomsTab({
               暂无活跃房间
             </div>
           ) : (
-            <div className="grid sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {rooms.map((rm) => (
                 <button
                   key={rm.code}
                   type="button"
                   onClick={() => onActiveCodeChange(rm.code)}
-                  className="m3-card-tonal p-3.5 text-left hover:opacity-85 transition cursor-pointer flex items-center justify-between gap-3"
+                  className="m3-card-tonal p-3.5 text-left hover:opacity-85 transition cursor-pointer flex items-center justify-between gap-3 min-w-0 w-full overflow-hidden"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -894,66 +922,86 @@ export function RoomsTab({
           <Users className="w-4 h-4" style={{ color: "var(--md-primary)" }} />
           成员 ({room.members.length})
         </h3>
-        <div className="grid sm:grid-cols-2 gap-2">
-          {room.members.map((m) => (
-            <div
-              key={m.userId}
-              className="rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"
-              style={{ backgroundColor: "var(--md-surface-container)" }}
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold truncate">
-                    {m.username}
-                  </span>
-                  {m.isHost && (
-                    <Crown
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--md-primary)" }}
-                    />
-                  )}
-                  <span
-                    className="text-[11px] px-2 py-0.5 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: "var(--md-surface-container-lowest)",
-                      color: "var(--md-on-surface-variant)",
-                    }}
-                  >
-                    {m.region}
-                  </span>
-                </div>
-                <div
-                  className="text-[11px] mt-0.5 truncate"
-                  style={{ color: "var(--md-on-surface-variant)" }}
-                >
-                  {m.likes.length > 0
-                    ? `想吃: ${m.likes.slice(0, 2).join("、")}${m.likes.length > 2 ? "…" : ""}`
-                    : "想吃 0"}{" "}
-                  ·{" "}
-                  {m.dislikes.length > 0
-                    ? `不吃: ${m.dislikes.slice(0, 2).join("、")}${m.dislikes.length > 2 ? "…" : ""}`
-                    : "不吃 0"}
-                  {m.personalBlacklistIds.length > 0
-                    ? ` · 拉黑 ${m.personalBlacklistIds.length}`
-                    : ""}
-                  {m.noExplore ? " · 只去熟店" : ""}
-                </div>
-              </div>
-              <span
-                className="text-xs font-semibold px-2.5 py-1 rounded-full shrink-0"
-                style={{
-                  backgroundColor: m.ready
-                    ? "var(--md-tertiary-container)"
-                    : "var(--md-surface-container-highest)",
-                  color: m.ready
-                    ? "var(--md-on-tertiary-container)"
-                    : "var(--md-on-surface-variant)",
-                }}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {room.members.map((m) => {
+            const likesSummary =
+              m.likes.length > 0
+                ? `想吃: ${formatConditionList(m.likes)}`
+                : "想吃 0";
+            const dislikesSummary =
+              m.dislikes.length > 0
+                ? `不吃: ${formatConditionList(m.dislikes)}`
+                : "不吃 0";
+            const fullTitle = [
+              m.likes.length > 0
+                ? `想吃: ${m.likes.map((t) => tokenLabelMap.get(t) ?? t).join("、")}`
+                : "想吃 0",
+              m.dislikes.length > 0
+                ? `不吃: ${m.dislikes.map((t) => tokenLabelMap.get(t) ?? t).join("、")}`
+                : "不吃 0",
+              m.personalBlacklistIds.length > 0
+                ? `拉黑 ${m.personalBlacklistIds.length}`
+                : null,
+              m.noExplore ? "只去熟店" : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+
+            return (
+              <div
+                key={m.userId}
+                className="rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0 overflow-hidden"
+                style={{ backgroundColor: "var(--md-surface-container)" }}
               >
-                {m.ready ? "已就绪" : "选择中"}
-              </span>
-            </div>
-          ))}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-sm font-semibold truncate">
+                      {m.username}
+                    </span>
+                    {m.isHost && (
+                      <Crown
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--md-primary)" }}
+                      />
+                    )}
+                    <span
+                      className="text-[11px] px-2 py-0.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: "var(--md-surface-container-lowest)",
+                        color: "var(--md-on-surface-variant)",
+                      }}
+                    >
+                      {m.region}
+                    </span>
+                  </div>
+                  <div
+                    className="text-[11px] mt-0.5 truncate"
+                    style={{ color: "var(--md-on-surface-variant)" }}
+                    title={fullTitle}
+                  >
+                    {likesSummary} · {dislikesSummary}
+                    {m.personalBlacklistIds.length > 0
+                      ? ` · 拉黑 ${m.personalBlacklistIds.length}`
+                      : ""}
+                    {m.noExplore ? " · 只去熟店" : ""}
+                  </div>
+                </div>
+                <span
+                  className="text-xs font-semibold px-2.5 py-1 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: m.ready
+                      ? "var(--md-tertiary-container)"
+                      : "var(--md-surface-container-highest)",
+                    color: m.ready
+                      ? "var(--md-on-tertiary-container)"
+                      : "var(--md-on-surface-variant)",
+                  }}
+                >
+                  {m.ready ? "已就绪" : "选择中"}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </section>
 

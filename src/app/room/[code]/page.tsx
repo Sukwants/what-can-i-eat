@@ -15,6 +15,7 @@ export default async function RoomDeepLinkPage({
   const { code } = await params;
   const query = await searchParams;
   const user = await getCurrentUser();
+  const icpBeian = process.env.ICP_BEIAN;
 
   if (!user) {
     return (
@@ -22,6 +23,7 @@ export default async function RoomDeepLinkPage({
         initialUsername={query.u ?? ""}
         initialToken={query.t ?? ""}
         redirectTo={`/room/${encodeURIComponent(code.toUpperCase())}`}
+        icpBeian={icpBeian}
       />
     );
   }
@@ -36,6 +38,7 @@ export default async function RoomDeepLinkPage({
       initialRestaurants={restaurants}
       initialTab="rooms"
       initialRoomCode={code.toUpperCase()}
+      icpBeian={icpBeian}
     />
   );
 }

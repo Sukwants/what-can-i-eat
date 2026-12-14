@@ -3,17 +3,20 @@
 import { useEffect, useState } from "react";
 import { KeyRound, Lock, UtensilsCrossed } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
+import { IcpFooter } from "./IcpFooter";
 
 interface LoginViewProps {
   initialUsername?: string;
   initialToken?: string;
   redirectTo?: string;
+  icpBeian?: string;
 }
 
 export function LoginView({
   initialUsername = "",
   initialToken = "",
   redirectTo = "/",
+  icpBeian,
 }: LoginViewProps) {
   const [username, setUsername] = useState(initialUsername);
   const [token, setToken] = useState(initialToken);
@@ -59,7 +62,7 @@ export function LoginView({
   }
 
   return (
-    <div className="min-h-dvh flex items-center justify-center p-5 relative">
+    <div className="min-h-dvh flex flex-col items-center justify-center p-5 relative">
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
@@ -124,6 +127,7 @@ export function LoginView({
           </button>
         </form>
       </div>
+      <IcpFooter beian={icpBeian} className="mt-6" />
     </div>
   );
 }

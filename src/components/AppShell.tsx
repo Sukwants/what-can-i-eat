@@ -17,6 +17,7 @@ import { DecisionTab } from "./DecisionTab";
 import { RoomsTab } from "./RoomsTab";
 import { RestaurantsTab } from "./RestaurantsTab";
 import { ProfileTab } from "./ProfileTab";
+import { IcpFooter } from "./IcpFooter";
 import type { MealBroadcast, Restaurant, UserPublic, Zone } from "@/lib/types";
 
 type TabId = "decide" | "rooms" | "restaurants" | "profile";
@@ -27,6 +28,7 @@ interface AppShellProps {
   initialRestaurants: Restaurant[];
   initialTab?: TabId;
   initialRoomCode?: string | null;
+  icpBeian?: string;
 }
 
 const NAV_ITEMS: Array<{
@@ -47,6 +49,7 @@ export function AppShell({
   initialRestaurants,
   initialTab = "decide",
   initialRoomCode = null,
+  icpBeian,
 }: AppShellProps) {
   const [user, setUser] = useState<UserPublic>(initialUser);
   const [zones, setZones] = useState<Zone[]>(initialZones);
@@ -516,6 +519,7 @@ export function AppShell({
             onOpenRestaurant={openRestaurantFromAnywhere}
           />
         )}
+        <IcpFooter beian={icpBeian} className="pt-6 pb-2" />
       </main>
 
       {/* Mobile M3 Bottom Navigation Bar */}
