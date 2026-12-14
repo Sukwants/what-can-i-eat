@@ -876,6 +876,7 @@ export function RoomsTab({
                     : `吃什么${roomCombo > 1 ? ` ×${roomCombo}` : ""}`}
                 </span>
               </button>
+              <p className="mt-2 text-xs opacity-75">同一房间累计摇人 10 次，房间卡片（含成员偏好）将同步到接收广播的 QQ 群。</p>
             </div>
             <button
               type="button"
