@@ -105,8 +105,9 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     ).run(hostUserId, anyRest.id, now);
   });
 
-  after(() => {
+  after(async () => {
     if (tmpDir) {
+      (await import("./db")).getDb().close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -266,6 +267,10 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     const statuses = [bodyA.status, bodyB.status].sort();
     assert.deepEqual(statuses, ["approved", "consumed"]);
     const claimed = bodyA.status === "approved" ? bodyA : bodyB;
+    assert.equal(claimed.userId, hostUserId);
+    const me = await import("../app/api/bot/v1/me/route");
+    const identity = await me.GET(makeBotReq("/api/bot/v1/me", { token: claimed.accessToken }));
+    assert.deepEqual(await identity.json(), { userId: hostUserId });
     assert.match(claimed.accessToken, /^[A-Za-z0-9._~-]{32,1024}$/);
     assert.match(
       claimed.expiresAt,
@@ -382,9 +387,11 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
       joined: true,
       ready: false,
     });
-    // 摘要验证：想吃最多前 2 项、带拉黑计数、无 drawnIds/userId
+    // 摘要验证：想吃最多前 2 项、带拉黑计数、无 drawnIds
     assert.equal(created1.room.members.length, 1);
+    assert.ok(created1.room.roomId.startsWith(created1.room.code + ":"));
     assert.deepEqual(created1.room.members[0], {
+      userId: hostUserId,
       username: "小林",
       region: "上海",
       isHost: true,
@@ -458,6 +465,7 @@ describe("QQ 机器人网站接口 v1 (Issue #9)", () => {
     assert.equal(afterJoin.members.length, 2);
     assert.equal(afterJoin.drawState.lockedGroupId, null);
     assert.deepEqual(afterJoin.members[1], {
+      userId: guestUserId,
       username: "小周",
       region: "",
       isHost: false,

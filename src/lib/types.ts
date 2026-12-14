@@ -169,6 +169,7 @@ export interface BotRoomViewer {
 }
 
 export interface BotRoomMemberSummary {
+  userId: string;
   username: string;
   region: string;
   isHost: boolean;
@@ -194,6 +195,7 @@ export interface BotRoomResultRestaurant {
 }
 
 export interface BotRoomSnapshot {
+  roomId: string;
   code: string;
   version: number;
   hostUsername: string;
